@@ -1,5 +1,5 @@
-include("LieAlgebra_se2.jl")
-include("LieAlgebra_se3.jl")
+include("src/math/LieAlgebra_se2.jl")
+include("src/math/LieAlgebra_se3.jl")
 
 function ginv_lie(g)
     if size(g, 1) == 4
@@ -105,6 +105,62 @@ function soft_basis_at(Linkage, i::Integer, X, ::Type{T}) where {T}
     end
 
     return Phi_x
+end
+
+"""
+    soft_interval_kinematics(Linkage, i, X0, X1, q_here, T)
+
+Advance soft link `i` from normalized coordinate `X0` to `X1` with the
+fourth-order, two-point Magnus rule used by the dynamics solver. Return the
+relative transform and the local body-Jacobian contribution for that interval.
+"""
+function soft_interval_kinematics(
+    Linkage,
+    i::Integer,
+    X0,
+    X1,
+    q_here,
+    ::Type{T},
+) where {T}
+    Linkage.Z_order == 4 ||
+        error("soft_interval_kinematics currently supports Linkage.Z_order == 4 only")
+
+    twist_dim = Linkage.twist_dim
+    H = T(X1 - X0) * T(Linkage.ld[i])
+    dof_here = length(q_here)
+
+    Z1 = T(1 / 2 - sqrt(3) / 6)
+    Z2 = T(1 / 2 + sqrt(3) / 6)
+    X_Z1 = T(X0) + Z1 * T(X1 - X0)
+    X_Z2 = T(X0) + Z2 * T(X1 - X0)
+
+    Phi_Z1 = soft_basis_at(Linkage, i, X_Z1, T)
+    Phi_Z2 = soft_basis_at(Linkage, i, X_Z2, T)
+    xi_Z1 = collect(T, Linkage.xi_star_fn[i])
+    xi_Z2 = collect(T, Linkage.xi_star_fn[i])
+
+    if dof_here > 0
+        q_here_T = collect(T, q_here)
+        xi_Z1 .+= Phi_Z1 * q_here_T
+        xi_Z2 .+= Phi_Z2 * q_here_T
+    end
+
+    fZ4 = sqrt(T(3)) * H^2 / T(12)
+    ad_xi_Z1 = adjoint_lie(xi_Z1)
+    Omega_here =
+        (H / T(2)) * (xi_Z1 + xi_Z2) + fZ4 * ad_xi_Z1 * xi_Z2
+
+    Z_here = if dof_here > 0
+        (H / T(2)) * (Phi_Z1 + Phi_Z2) +
+        fZ4 * (ad_xi_Z1 * Phi_Z2 - adjoint_lie(xi_Z2) * Phi_Z1)
+    else
+        zeros(T, twist_dim, 0)
+    end
+
+    gstep = exp_lie(Omega_here)
+    S_local = dof_here > 0 ? Tangent_lie(Omega_here) * Z_here : Z_here
+
+    return gstep, S_local
 end
 
 function store_signal!(g, J, Jd, i_sig::Integer, g_here, J_here, Jd_here, gdim::Integer, twist_dim::Integer)

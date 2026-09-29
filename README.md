@@ -33,3 +33,16 @@ julia --project=. main_2D.jl
 | `one_way_coupling_2d.jl` | One-way coupling between GVS and WaterLily in 2D. |
 | `one_way_coupling_3d.jl` | One-way coupling between GVS and WaterLily in 3D. |
 | `two_way_coupling_2d.jl` | Two-way coupling between GVS and WaterLily in 2D. |
+| `two_way_coupling_force_verification_2d.jl` | Deterministic two-way 2D force, moment, and power verification without a flow solve. |
+
+## Verify the two-way force transfer
+
+Run the analytical benchmark with:
+
+```sh
+julia --project=. two_way_coupling_force_verification_2d.jl
+```
+
+It checks the solid nodal and generalized forces, the equal-and-opposite fluid
+force and moment, and virtual-power consistency. A failed invariant raises an
+error and identifies the corresponding relative error.
