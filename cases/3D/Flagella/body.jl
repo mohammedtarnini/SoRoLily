@@ -8,26 +8,31 @@ include("../../../src/solid/MEG.jl")
 include("../../../src/solid/find_K_and_D.jl")
 
 function build_body()
+    # Link 1 is a massless, zero-length measurement frame at the motor pivot.
+    # Its fixed SE(3) coordinates are [rotation_xyz; translation_xyz] in the
+    # global frame. Link 2 retains the motor rotation and rigid-shaped hook;
+    # link 3 is the flexible filament. The virtual frame has no fluid markers.
     rpm::Float64 = 60.0
-    ld::SVector{2,Float64} = SVector(0.05, 0.3)
-    E::SVector{2,Float64} = SVector(1e6, 1e6)
-    Poi::SVector{2,Float64} = SVector(0.5, 0.5)
-    Eta::SVector{2,Float64} = SVector(1e4, 1e4)
-    Rho::SVector{2,Float64} = SVector(1000.0, 1000.0)
-    # E::SVector{2,Float64} = SVector(0.662e6, 0.662e6)
-    # Eta::SVector{2,Float64} = SVector(1e4, 1e4)
-    # Rho::SVector{2,Float64} = SVector(1121.0, 1121.0)
+    ld::SVector{3,Float64} = SVector(0.0, 0.05, 0.3)
+    E::SVector{3,Float64} = SVector(0.0, 1e6, 1e6)
+    Poi::SVector{3,Float64} = SVector(0.0, 0.5, 0.5)
+    Eta::SVector{3,Float64} = SVector(0.0, 1e4, 1e4)
+    Rho::SVector{3,Float64} = SVector(0.0, 1000.0, 1000.0)
+    # E::SVector{3,Float64} = SVector(0.0, 0.662e6, 0.662e6)
+    # Eta::SVector{3,Float64} = SVector(0.0, 1e4, 1e4)
+    # Rho::SVector{3,Float64} = SVector(0.0, 1121.0, 1121.0)
 
-    N::Int = 2
+    N::Int = 3
     Degree::Int = 3
-    n_r::Int = 25
-    n_l::Int = 150
-    num_of_gauss::SVector{2,Int} = SVector(5, 5)
-    nsig::Int = 16
-    nj::Int = 14
-    iLpre::SVector{2,Int} = SVector(0, 1)
-    LinkIndex::SVector{2,Int} = SVector(1, 2)
+    n_r::Int = 30
+    n_l::Int = 60
+    num_of_gauss::SVector{3,Int} = SVector(0, 5, 5)
+    nsig::Int = 17
+    nj::Int = 15
+    iLpre::SVector{3,Int} = SVector(0, 1, 2)
+    LinkIndex::SVector{3,Int} = SVector(1, 2, 3)
     g_ini = (
+        one(SMatrix{4,4,Float64,16}),
         SMatrix{4,4,Float64,16}([
              0.0 0.0 1.0 0.0;
              0.0 1.0 0.0 0.0;
@@ -42,62 +47,71 @@ function build_body()
     G::SVector{6,Float64} = SVector(0.0, 0.0, 0.0, 0.0, 0.0, -9.81)
     np::Int = 0
 
-    jointtype::NTuple{2,Char} = ('R', 'N')
-    linktype::NTuple{2,Char} = ('s', 's')
-    npie::SVector{2,Int} = SVector(2, 2)
+    jointtype::NTuple{3,Char} = ('F', 'R', 'N')
+    linktype::NTuple{3,Char} = ('r', 's', 's')
+    npie::SVector{3,Int} = SVector(0, 2, 2)
     L = sum(ld)
-    CS = ("C", "C")
+    CS = ("C", "C", "C")
     r = (
+        X -> 0.0,
         X -> 0.0125,
         X -> X * -1.15e-2 + 1.0 / 8.0e+1,
     )
     gi = (
         one(SMatrix{4,4,Float64,16}),
         one(SMatrix{4,4,Float64,16}),
+        one(SMatrix{4,4,Float64,16}),
     )
     gf = (
         one(SMatrix{4,4,Float64,16}),
         one(SMatrix{4,4,Float64,16}),
+        one(SMatrix{4,4,Float64,16}),
     )
-    shear_G::SVector{2,Float64} = SVector(
+    shear_G::SVector{3,Float64} = SVector(
         E[1] / (2 * (1 + Poi[1])),
         E[2] / (2 * (1 + Poi[2])),
+        E[3] / (2 * (1 + Poi[3])),
     )
 
     Phi_joint = (
+        one(SMatrix{6,6,Float64,36}),
         SMatrix{6,1,Float64,6}(1.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         SMatrix{6,0,Float64,0}(),
     )
     xi_star_joint = (
+        zero(SVector{6,Float64}),
         SVector(0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         SVector(0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
     )
 
     Phi_dof = (
+        zero(SVector{6,Float64}),
         SVector(0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         SVector(1.0, 1.0, 1.0, 0.0, 0.0, 0.0),
     )
     Phi_odr = (
+        zero(SVector{6,Float64}),
         SVector(0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
         SVector(3.0, 3.0, 3.0, 0.0, 0.0, 0.0),
     )
-    dof::SVector{2,Int} = SVector(ntuple(i -> Int(sum(Phi_dof[i]) + sum(Phi_odr[i])), N))
+    dof::SVector{3,Int} = SVector(ntuple(i -> Int(sum(Phi_dof[i]) + sum(Phi_odr[i])), N))
     xi_star_fn = (
+        zero(SVector{6,Float64}),
         SVector(0.0, 14.7655, 0.0, 1.0, 0.0, 0.0),
         SVector(0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
     )
 
-    joint_dofs::NTuple{2,UnitRange{Int}} = (1:1, 2:1)
-    soft_dofs::NTuple{2,UnitRange{Int}} = (2:1, 2:13)
-    ndof::Int = 13
+    joint_dofs::NTuple{3,UnitRange{Int}} = (1:6, 7:7, 8:7)
+    soft_dofs::NTuple{3,UnitRange{Int}} = (7:6, 8:7, 8:19)
+    ndof::Int = 19
 
-    nact::Int = 1
+    nact::Int = 7
     Bj1 = zeros(Float64, ndof, nact)
-    Bj1[1, 1] = 1.0
-    N_jact::Int = 1
-    n_jact::Int = 1
-    i_jact::Int = 1
-    i_jactq::Int = 1
+    Bj1[1:7, :] .= Matrix{Float64}(I, 7, 7)
+    N_jact::Int = 2
+    n_jact::Int = 7
+    i_jact = [1, 2]
+    i_jactq = collect(1:7)
 
     build_soft_link(i::Int) = begin
         Xs_i, Ws_i, nip_i = GaussQuadrature(num_of_gauss[i])
@@ -110,21 +124,26 @@ function build_body()
         return Xs_i, Ws_i, nip_i, Phi_i, Phi_Z1_i, Phi_Z2_i, Phi_Z_i, xi_star_i, Phi_h_i, Ms_i, Es_i, Gs_i
     end
 
-    Xs1, Ws1, nip1, Phi1, Phi_Z1_1, Phi_Z2_1, Phi_Z_1, xi_star1, Phi_h1, Ms1, Es1, Gs1 = build_soft_link(1)
+    # Empty quadrature/bases for the virtual frame; no mass or elasticity.
+    Xs1, Ws1, nip1 = Float64[], Float64[], 0
+    Phi1, Phi_Z1_1, Phi_Z2_1, Phi_Z_1, Phi_h1 = (zeros(0, 0) for _ in 1:5)
+    xi_star1 = zeros(0, 4)
+    Ms1, Es1, Gs1 = (zeros(0, 6) for _ in 1:3)
     Xs2, Ws2, nip2, Phi2, Phi_Z1_2, Phi_Z2_2, Phi_Z_2, xi_star2, Phi_h2, Ms2, Es2, Gs2 = build_soft_link(2)
+    Xs3, Ws3, nip3, Phi3, Phi_Z1_3, Phi_Z2_3, Phi_Z_3, xi_star3, Phi_h3, Ms3, Es3, Gs3 = build_soft_link(3)
 
-    Xs = (Xs1, Xs2)
-    Ws = (Ws1, Ws2)
-    nip::SVector{2,Int} = SVector(nip1, nip2)
-    Phi = (Phi1, Phi2)
-    Phi_Z1 = (Phi_Z1_1, Phi_Z1_2)
-    Phi_Z2 = (Phi_Z2_1, Phi_Z2_2)
-    Phi_Z = (Phi_Z_1, Phi_Z_2)
-    xi_star = (xi_star1, xi_star2)
-    Phi_h = (Phi_h1, Phi_h2)
-    Ms = (Ms1, Ms2)
-    Es = (Es1, Es2)
-    Gs = (Gs1, Gs2)
+    Xs = (Xs1, Xs2, Xs3)
+    Ws = (Ws1, Ws2, Ws3)
+    nip::SVector{3,Int} = SVector(nip1, nip2, nip3)
+    Phi = (Phi1, Phi2, Phi3)
+    Phi_Z1 = (Phi_Z1_1, Phi_Z1_2, Phi_Z1_3)
+    Phi_Z2 = (Phi_Z2_1, Phi_Z2_2, Phi_Z2_3)
+    Phi_Z = (Phi_Z_1, Phi_Z_2, Phi_Z_3)
+    xi_star = (xi_star1, xi_star2, xi_star3)
+    Phi_h = (Phi_h1, Phi_h2, Phi_h3)
+    Ms = (Ms1, Ms2, Ms3)
+    Es = (Es1, Es2, Es3)
+    Gs = (Gs1, Gs2, Gs3)
 
     K = findK(ndof, N, Phi, Es, Ws, nip, dof, Degree, Phi_joint)
     D = findD(ndof, N, Phi, Gs, Ws, nip, dof, Degree, Phi_joint)
@@ -141,12 +160,12 @@ function build_body()
     CA::Bool = false
 
     ActuationPrecompute = (
-        index_q_u = 2:13,
-        index_q_k = 1:1,
-        index_u_u = 1:1,
+        index_q_u = 8:19,
+        index_q_k = 1:7,
+        index_u_u = 1:7,
         index_u_k = 1:0,
-        n_k = 1,
-        i_sig_act = [2],
+        n_k = 7,
+        i_sig_act = [2, 3],
     )
 
     dynamicAction = t -> begin
@@ -155,9 +174,9 @@ function build_body()
         qd1 = omega * one(t)
         qdd1 = zero(t)
 
-        action = [qdd1]
-        q_k = [q1]
-        qd_k = [qd1]
+        action = vcat(zeros(typeof(t), 6), qdd1)
+        q_k = vcat(zeros(typeof(t), 6), q1)
+        qd_k = vcat(zeros(typeof(t), 6), qd1)
 
         return action, q_k, qd_k
     end
@@ -234,5 +253,8 @@ function build_body()
         CA = CA,
         jointtype = jointtype,
         LocalWrench = LocalWrench,
+        sensor_dofs = 1:6,
+        sensor_effort_indices = 1:6,
+        motor_dof = 7,
     )
 end

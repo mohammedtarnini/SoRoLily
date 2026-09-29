@@ -14,6 +14,7 @@ using WaterLily
 
 include("body.jl")
 include("../../../src/solid/DynamicsSolver.jl")
+include("sensor_output.jl")
 include("../../../src/solid/state_history_csv.jl")
 include("../../../src/coupling/linkage_kinematics_3d.jl")
 include("../../../src/coupling/coupling_area_weights_3d.jl")
@@ -107,22 +108,8 @@ function _write_flagella_diagnostics(path, time, force, slip, body_speed, joint_
     return path
 end
 
-"""
-    two_way_coupling(; directional_transition_width=0.5, ...)
-
-Run the flagella case with outward directional interpolation and matching
-force spreading. Directions are the current ring-center-to-marker unit
-vectors. Only fluid faces on the outward side of each marker contribute;
-positive weights are smoothly ramped over `directional_transition_width`
-grid units and normalized. Set the width to zero for a hard half-space cut.
-
-All other physical defaults match `run.jl`. The one-sided reconstruction
-preserves constant velocities and force/power balance, but does not enforce
-linear-field reproduction or torque conservation. Run each variant in a
-separate Julia process and compare against a refined-grid reference.
-"""
 function two_way_coupling(;
-    tf = 3,
+    tf = 0.1,
     dt = 1e-5,
     alpha = nothing,             # N/m^3; nothing uses the scaling above
     beta = nothing,              # N*s/m^3
@@ -149,14 +136,15 @@ function two_way_coupling(;
     volume_field = :speed,
     deflection_output_dt = 0.001,
     progress_interval = 0.01,
-    filename = "Flagella_60RPM_directional_gravityON",
+    filename = "Flagella_60RPM_sensor",
     directory = @__DIR__,
 )
 
     Linkage = build_body()
     box_length = 1
     cell_size = box_length / fluid_dims[1]
-    radii = [Linkage.r[i](x) for i in 1:Linkage.N for x in range(0.0, 1.0; length=101)]
+    radii = [Linkage.r[i](x) for i in 1:Linkage.N if Linkage.linktype[i] == 's'
+             for x in range(0.0, 1.0; length=101)]
     min_diameter, max_diameter = 2minimum(radii), 2maximum(radii)
     ndof = Linkage.ndof
     fluid_dims = Tuple(Int.(fluid_dims))
@@ -223,6 +211,7 @@ function two_way_coupling(;
 
     tip_history = Matrix{Float64}(undef, 3, length(time))
     force_history = similar(tip_history)
+    sensor_wrench_history = Matrix{Float64}(undef, 6, length(time))
     slip_history, body_speed_history, joint_angle_history = (zeros(length(time)) for _ in 1:3)
     qqd_history = save_state_history ? Matrix{Float64}(undef, 2ndof, length(time)) : nothing
     function record_state!(k)
@@ -230,7 +219,9 @@ function two_way_coupling(;
         force_history[:, k] .= vec(sum(coupling_force; dims=2))
         slip_history[k] = _flagella_max_speed(velocity_difference)
         body_speed_history[k] = _flagella_max_speed(body_velocities)
-        joint_angle_history[k] = integrator.u[1]
+        joint_angle_history[k] = integrator.u[Linkage.motor_dof]
+        sensor_wrench_history[:, k] .= flagella_sensor_wrench(
+            Linkage, time[k], integrator.u, kinematics.F_gen)
         save_state_history && (qqd_history[:, k] .= integrator.u)
     end
     record_state!(1)
@@ -315,6 +306,10 @@ function two_way_coupling(;
     finally
         live_plot_3d!(live_plot; close=true)
     end
+    # Save sensor data before optional plotting/video export.
+    sensor_file = save_outputs ? write_flagella_sensor_csv(
+        joinpath(directory, filename * "_sensor.csv"), time, sensor_wrench_history) : nothing
+    save_outputs && println("Saved flagella sensor loads: ", sensor_file)
     state_history_file = save_outputs && save_state_history ? write_state_history_csv(
         joinpath(directory, filename * "_state_history.csv"), time, qqd_history) : nothing
     output_files = save_outputs ? save_coupling_outputs_3d(
@@ -325,11 +320,11 @@ function two_way_coupling(;
     diagnostics_file = save_outputs ? _write_flagella_diagnostics(
         joinpath(abspath(directory), filename * "_diagnostics.csv"), time, force_history,
         slip_history, body_speed_history, joint_angle_history) : nothing
-    output_files = (; output_files..., diagnostics_file, state_history_file)
+    output_files = (; output_files..., diagnostics_file, state_history_file, sensor_file)
     !isnothing(state_history_file) && println("Saved flagella state history: ", state_history_file)
     save_outputs && println("Saved flagella diagnostics: ", diagnostics_file)
     record_video && println("Saved animation: ", output_files.video_file)
-    return (; Linkage, time, qqd_history, tip_history, force_history, slip_history,
+    return (; Linkage, time, qqd_history, tip_history, force_history, sensor_wrench_history, slip_history,
         body_speed_history, joint_angle_history, alpha, beta, penalty_scale,
         inlet_velocity=0.0, reference_velocity, fluid_density, kinematic_viscosity,
         box_length, cell_size, fluid_dims, domain_extent, body_offset, min_diameter, max_diameter,
