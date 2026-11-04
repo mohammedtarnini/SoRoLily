@@ -22,25 +22,25 @@ settings.
 
 Flexible plate behind a fixed cylinder.
 
-<img src="assets/Turek.gif" alt="Animation of the 2D Turek-Hron cylinder and flexible plate case" width="400">
+<img src="assets/Turek.gif" alt="Animation of the 2D Turek-Hron cylinder and flexible plate case" width="500">
 
 ### Fish swimming · 2D
 
 A free body driven by internal actuation.
 
-<img src="assets/fish_swimming_2d.gif" alt="Animation of an actuated 2D swimming fish" width="400">
-
-### Rotating flagellum · 3D
-
-Prescribed motor rotation with a deformable filament.
-
-<img src="assets/flagellum.gif" alt="Animation of the 3D rotating flagellum case" width="400">
+<img src="assets/fish_swimming_2d.gif" alt="Animation of an actuated 2D swimming fish" width="500">
 
 ### Flexible rod · 3D
 
 Rod deformation under fluid loading.
 
-<img src="assets/vertical_rod.png" alt="Animation of the 3D flexible rod in flow" width="400">
+<img src="assets/vertical_rod.png" alt="Animation of the 3D flexible rod in flow" width="700">
+
+### Rotating flagellum · 3D
+
+Prescribed motor rotation with a deformable filament.
+
+<img src="assets/flagellum.gif" alt="Animation of the 3D rotating flagellum case" width="500">
 
 ## Setup
 
