@@ -40,7 +40,7 @@ Prescribed motor rotation with a deformable filament.
 
 Rod deformation under fluid loading.
 
-<img src="assets/vertical_rod.gif" alt="Animation of the 3D flexible rod in flow" width="400">
+<img src="assets/vertical_rod.png" alt="Animation of the 3D flexible rod in flow" width="400">
 
 ## Setup
 
