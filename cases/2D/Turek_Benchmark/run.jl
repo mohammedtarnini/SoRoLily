@@ -1,6 +1,6 @@
-parallel_solving = true
+default_parallel_solving = true
 include("../../../src/coupling/thread_launcher.jl")
-ensure_coupling_threads(parallel_solving)
+ensure_coupling_threads(default_parallel_solving)
 
 using CUDA
 using OrdinaryDiffEq
@@ -20,7 +20,7 @@ include("../../../src/visualization/coupling_snapshots_2d.jl")
 include("../../../src/visualization/live_coupling_2d.jl")
 include("../../../src/visualization/coupling_outputs_2d.jl")
 
-live_steaming = true
+live_streaming = true
 filename = "Turek_Benchmark"
 directory = @__DIR__
 
@@ -124,16 +124,17 @@ end
 
 # Run the cylinder/plate benchmark and return final coupling state and outputs.
 # tf/dt are seconds; alpha/beta weight integrated/instantaneous velocity slip.
-# Fluid uses CUDA arrays; other case-wide settings are defined above.
+# using_gpu selects CUDA or CPU arrays; other case-wide settings are above.
 function two_way_coupling(;
     tf = 20,
     dt = 0.0001,
     alpha = 1e6,
     beta = 2000.0,
     fluid_dims = (1024, 256),
+    using_gpu = true,
+    parallel_solving = default_parallel_solving,
     )
-    parallel_solvers = parallel_solving::Bool
-    show_live_plots = live_steaming::Bool
+    show_live_plots = live_streaming::Bool
     Linkage = build_body()
     ndof = Linkage.ndof
     # Fix channel height at 0.41 m; x extent follows the grid aspect ratio.
@@ -202,7 +203,7 @@ function two_way_coupling(;
         (Int(fluid_dims[1]), Int(fluid_dims[2])),
         inlet_profile,
         Lc;
-        U = Uc, body = fixed_body, T = fluid_T, mem = CUDA.CuArray,
+        U = Uc, body = fixed_body, T = fluid_T, mem = using_gpu ? CUDA.CuArray : Array,
         Δt = dt_waterlily, ν = viscosity_waterlily, exitBC = true,
     )
     sim.flow.Δt[end] = min(sim.flow.Δt[end], interior_cfl(sim.flow))
@@ -210,7 +211,7 @@ function two_way_coupling(;
         _advance_fluid_to!(sim, acceleration, u, target, forcing;
             cfl_proposal = interior_cfl)
 
-    # Marker transfer uses CPU arrays; copy reaction acceleration to CUDA.
+    # Marker transfer uses CPU arrays; copy reaction acceleration to the backend.
     u_cpu = Array(sim.flow.u)
     coupling_acceleration = zeros(fluid_T, size(sim.flow.f))
     coupling_acceleration_gpu = similar(sim.flow.f)
@@ -272,7 +273,7 @@ function two_way_coupling(;
         "Starting coupled fluid-solid time marching: ", length(time) - 1,
         " coupling steps, physical dt=", dt,
         " s, full-resolution video=", save_animation,
-        ", parallel solvers=", parallel_solvers,
+        ", parallel solvers=", parallel_solving,
         ", live plots=", show_live_plots,
     )
     for k in 2:length(time)
@@ -281,7 +282,7 @@ function two_way_coupling(;
         # Advance with prior loads, then refresh geometry and coupling feedback.
         _advance_partitioned_solvers!(
             integrator, kinematics, Linkage, sim, coupling_acceleration_gpu,
-            u_cpu, dt_step, fluid_target, parallel_solvers;
+            u_cpu, dt_step, fluid_target, parallel_solving;
             fluid_forcing = add_coupling_acceleration_2d!,
             fluid_advance = advance_fluid,
         )

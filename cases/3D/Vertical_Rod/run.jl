@@ -1,6 +1,6 @@
-parallel_solving = true
+default_parallel_solving = true
 include("../../../src/coupling/thread_launcher.jl")
-ensure_coupling_threads(parallel_solving)
+ensure_coupling_threads(default_parallel_solving)
 
 using CUDA
 using OrdinaryDiffEq
@@ -80,10 +80,10 @@ function two_way_coupling(;
     cfl = 1.0,
     fluid_T = Float32,
     stencil_width = 4,
-    # Backend/display options; live_steaming retains the existing API spelling.
-    use_gpu = true,
-    parallel_solvers = parallel_solving,
-    live_steaming = true,
+    # Backend and live-display options.
+    using_gpu = true,
+    parallel_solving = default_parallel_solving,
+    live_streaming = true,
     live_plot_fps = 10.0,
     # File exports are gated by save_outputs. State history may also be kept
     # in memory; full flow archives are sampled independently of video.
@@ -144,7 +144,7 @@ function two_way_coupling(;
     # Space is measured in cells; time remains in seconds, including raw Δt.
     ambient = fluid_T(inlet_velocity / cell_size)
     sim = Simulation(Tuple(Int.(fluid_dims)), (ambient, zero(fluid_T), zero(fluid_T)), Linkage.L / cell_size;
-        T=fluid_T, mem=use_gpu ? CUDA.CuArray : Array,
+        T=fluid_T, mem=using_gpu ? CUDA.CuArray : Array,
         Δt=dt, ν=kinematic_viscosity / cell_size^2, exitBC=true)
     sim.flow.Δt[end] = interior_cfl(sim.flow)
     fluid_time = Ref(0.0)
@@ -221,24 +221,24 @@ function two_way_coupling(;
     println("Vertical rod: Re=", round(reynolds; digits=6), ", L=", Linkage.L,
         " m, inlet=", round(inlet_velocity; digits=6), " m/s, grid=", fluid_dims)
     println("Starting ", length(time)-1, " coupling steps: tf=", tf, " s, dt=", dt,
-        " s, CUDA=", use_gpu, ", parallel solvers=", parallel_solvers)
+        " s, CUDA=", using_gpu, ", parallel solvers=", parallel_solving)
     println("SI traction gains: alpha=", alpha, " N/m^3, beta=", beta,
         " N*s/m^3; empirical angle=", round(empirical_angle; digits=3), " degrees")
     println("Initial straight-rod and clamp angle to horizontal: ",
         round(Linkage.initial_angle_deg; digits=3), " degrees")
     try
-        if record_video || live_steaming
+        if record_video || live_streaming
             snapshot = capture_coupling_snapshot_3d(u_cpu, points, 0.0, body_offset, cell_size, cell_size;
                 volume_max_side, volume_field, case_title="Vertical rod", pad_body_axes=true)
             record_video && push!(video_snapshots, snapshot)
-            live_plot = live_plot_3d!(live_plot, snapshot, Linkage; enabled=live_steaming, fps=live_plot_fps)
+            live_plot = live_plot_3d!(live_plot, snapshot, Linkage; enabled=live_streaming, fps=live_plot_fps)
             next_live_wall = time_ns() + live_interval_ns
         end
         for k in 2:length(time)
             target, dt_step = time[k], time[k] - time[k-1]
             # Advance solid and fluid with previous coupling loads held fixed.
             _advance_partitioned_solvers!(integrator, kinematics, Linkage, sim,
-                coupling_acceleration_gpu, u_cpu, dt_step, target, parallel_solvers;
+                coupling_acceleration_gpu, u_cpu, dt_step, target, parallel_solving;
                 kinematics_update=update_coupling_kinematics_3d!,
                 fluid_forcing=add_coupling_acceleration_3d!, fluid_advance=advance_fluid)
             isapprox(integrator.t, target; atol=1e-12, rtol=1e-10) && all(isfinite, integrator.u) ||
@@ -275,7 +275,7 @@ function two_way_coupling(;
             end
             capture_video = record_video && next_video_frame <= frame_count &&
                 target + 16eps(max(target, 1.0)) >= video_frame_times[next_video_frame]
-            capture_live = live_steaming && live_plot.active[] && (time_ns() >= next_live_wall || finished)
+            capture_live = live_streaming && live_plot.active[] && (time_ns() >= next_live_wall || finished)
             if capture_video || capture_live
                 snapshot = capture_coupling_snapshot_3d(u_cpu, points, target, body_offset, cell_size, cell_size;
                     volume_max_side, volume_field, case_title="Vertical rod", pad_body_axes=true)

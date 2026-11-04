@@ -17,7 +17,7 @@ For live plotting, pass `nothing` on the first call and retain the returned stat
 live = live_plot_2d!(
     nothing, u_cpu, points, time, tip_history, 1,
     body_offset, cell_size, velocity_scale;
-    enabled = live_steaming, circle_center_grid, circle_radius_grid, fps = 10.0,
+    enabled = live_streaming, circle_center_grid, circle_radius_grid, fps = 10.0,
 )
 ```
 

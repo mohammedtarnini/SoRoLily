@@ -3,9 +3,9 @@
 # Including this file defines the case without starting a simulation.
 # Use a fresh Julia process when switching between the cleaned and original cases.
 # Prepare the thread pool before importing solver packages.
-parallel_solving = true
+default_parallel_solving = true
 include("../../../src/coupling/thread_launcher.jl")
-ensure_coupling_threads(parallel_solving)
+ensure_coupling_threads(default_parallel_solving)
 
 using CUDA
 using OrdinaryDiffEq
@@ -102,9 +102,9 @@ function two_way_coupling(;
     stencil_width = 4,
     directional_transition_width = 0.5, # outward smooth ramp in grid units; 0 is a hard cutoff
     # Execution backend and live visualization.
-    use_gpu = true,
-    parallel_solvers = parallel_solving,
-    live_steaming = true,
+    using_gpu = true,
+    parallel_solving = default_parallel_solving,
+    live_streaming = true,
     live_plot_fps = 10.0,
     # Histories and optional file/graphics exports.
     save_outputs = true,
@@ -172,7 +172,7 @@ function two_way_coupling(;
     # U sets only a reference scale, independently of the zero ambient velocity.
     ambient = ntuple(_ -> zero(fluid_T), 3)
     sim = Simulation(fluid_dims, ambient, Linkage.L / cell_size;
-        U = reference_velocity / cell_size, T = fluid_T, mem = use_gpu ? CUDA.CuArray : Array,
+        U = reference_velocity / cell_size, T = fluid_T, mem = using_gpu ? CUDA.CuArray : Array,
         Δt = dt, ν=kinematic_viscosity / cell_size^2, exitBC = false)
     sim.flow.Δt[end] = interior_cfl(sim.flow)
     fluid_time = Ref(0.0)
@@ -185,7 +185,7 @@ function two_way_coupling(;
     # Marker transfer runs on the CPU; copy reaction acceleration to the backend.
     u_cpu = Array(sim.flow.u)
     coupling_acceleration = zeros(fluid_T, size(sim.flow.f))
-    coupling_acceleration_gpu = similar(sim.flow.f) # CPU array when use_gpu=false
+    coupling_acceleration_gpu = similar(sim.flow.f) # CPU array when using_gpu=false
     stencil_state = build_directional_peskin_cache_3d(points, directions;
         cell_size, fluid_dims, body_offset, stencil_width,
         transition_width = directional_transition_width, time = 0.0)
@@ -263,14 +263,14 @@ function two_way_coupling(;
         directional_transition_width, " grid units; matching interpolation/spreading weights.")
     println("SI traction gains: alpha=", alpha, " beta=", beta)
     println("Starting ", length(time)-1, " coupling steps: tf=", tf, " s, dt=", dt,
-        " s, CUDA=", use_gpu, ", parallel solvers=", parallel_solvers)
+        " s, CUDA=", using_gpu, ", parallel solvers=", parallel_solving)
     try
-        if record_video || live_steaming
+        if record_video || live_streaming
             snapshot = capture_coupling_snapshot_3d(u_cpu, points, 0.0, body_offset, cell_size, cell_size;
                 volume_max_side, volume_field, case_title = "Rotating flagella")
             record_video && push!(video_snapshots, snapshot)
             live_plot = live_plot_3d!(
-                live_plot, snapshot, Linkage; enabled = live_steaming, fps = live_plot_fps,
+                live_plot, snapshot, Linkage; enabled = live_streaming, fps = live_plot_fps,
             )
             next_live_wall = time_ns() + live_interval_ns
         end
@@ -278,7 +278,7 @@ function two_way_coupling(;
             target, dt_step = time[k], time[k] - time[k-1]
             # Advance both solvers with loads held from the previous state.
             _advance_partitioned_solvers!(integrator, kinematics, Linkage, sim,
-                coupling_acceleration_gpu, u_cpu, dt_step, target, parallel_solvers;
+                coupling_acceleration_gpu, u_cpu, dt_step, target, parallel_solving;
                 kinematics_update = update_kinematics,
                 fluid_forcing = add_coupling_acceleration_3d!, fluid_advance = advance_fluid)
             isapprox(integrator.t, target; atol = 1e-12, rtol = 1e-10) && all(isfinite, integrator.u) ||
@@ -312,7 +312,7 @@ function two_way_coupling(;
             end
             capture_video = record_video && next_video_frame <= frame_count &&
                 target + 16eps(max(target, 1.0)) >= video_frame_times[next_video_frame]
-            capture_live = live_steaming && live_plot.active[] && (time_ns() >= next_live_wall || finished)
+            capture_live = live_streaming && live_plot.active[] && (time_ns() >= next_live_wall || finished)
             if capture_video || capture_live
                 snapshot = capture_coupling_snapshot_3d(u_cpu, points, target, body_offset, cell_size, cell_size;
                     volume_max_side, volume_field, case_title = "Rotating flagella")

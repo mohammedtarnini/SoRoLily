@@ -91,7 +91,7 @@ function two_way_coupling(;
     bending_order = 6,
     num_gauss = 16,
     actuation_strength = 1.0,
-    use_cuda = true,
+    using_gpu = true,
     fluid_T = Float32,
     parallel_solving = Threads.nthreads(:default) >= 2,
     live_streaming = true,
@@ -106,6 +106,8 @@ function two_way_coupling(;
     directory = @__DIR__,
     filename = "Fish_Swimming_2D",
 )
+
+    mem = using_gpu ? CUDA.CuArray : Array
 
     # Build the freely moving fish and its virtual-gait loads.
     Linkage = build_body(; solid_density = mass_ratio * fluid_density,
@@ -222,7 +224,7 @@ function two_way_coupling(;
     next_output, next_video, next_progress = output_dt, 1 / video_fps, progress_interval
     live_plot = nothing
     println("Starting fish swimming: $(fluid_dims), $(length(time)-1) steps, dt=$dt s, " *
-        "CUDA=$use_cuda, n_l=$(Linkage.n_l), Damped=$(Linkage.Damped), " *
+        "CUDA=$using_gpu, n_l=$(Linkage.n_l), Damped=$(Linkage.Damped), " *
         "Eta=$(Linkage.Eta), damping_rate=$damping_rate")
     try
         if save_outputs
@@ -345,7 +347,7 @@ function two_way_coupling(;
                     "directional_velocity_frame" => "parallel: forward along head tail-to-head axis; perpendicular: head local +y normal",
                     "force_convention" => "fluid force on fish",
                     "outer_boundary" => "zero normal velocity; zero tangential gradient; finite domain",
-                    "use_cuda" => use_cuda,
+                    "using_gpu" => using_gpu,
                     "fluid_precision" => string(fluid_T)))
             end
             animation_files = save_animation ? save_coupling_outputs_2d(

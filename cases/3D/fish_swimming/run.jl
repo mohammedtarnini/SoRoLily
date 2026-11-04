@@ -90,7 +90,7 @@ function two_way_coupling(;
     cluster_surface = true,
     actuation_strength = 1.0,
     # Execution backend, live visualization, and optional outputs.
-    use_cuda = true,
+    using_gpu = true,
     fluid_T = Float32,
     parallel_solving = Threads.nthreads(:default) >= 2,
     live_streaming = true,
@@ -140,7 +140,7 @@ function two_way_coupling(;
     check_fish_domain(points, cell_size, body_offset, fluid_dims)
     # Raw fluid time is seconds; velocities are stored in cells per second.
     sim = Simulation(fluid_dims, (0.0, 0.0, 0.0), Linkage.L/cell_size;
-        U = Linkage.L/(period*cell_size), T = fluid_T, mem = use_cuda ? CUDA.CuArray : Array,
+        U = Linkage.L/(period*cell_size), T = fluid_T, mem = using_gpu ? CUDA.CuArray : Array,
         Δt = dt, ν=kinematic_viscosity/cell_size^2, exitBC = false)
     sim.flow.Δt[end] = interior_cfl(sim.flow)
     fluid_time = Ref(0.0)
@@ -225,7 +225,7 @@ function two_way_coupling(;
         "alpha" => alpha, "beta" => beta, "cfl" => cfl, "actuation_strength" => actuation_strength,
         "velocity_output_dt" => velocity_output_dt, "output_dt" => output_dt,
         "save_flow_history" => save_flow_history, "flow_output_dt" => flow_output_dt,
-        "save_final_fields" => save_final_fields, "use_cuda" => use_cuda,
+        "save_final_fields" => save_final_fields, "using_gpu" => using_gpu,
         "fluid_precision" => string(fluid_T), "parallel_solving" => parallel_solving,
         "outer_boundary" => "finite box: impermeable, free-slip",
         "directional_velocity_frame" => "parallel: head local -x; perpendicular: head local +y; perpendicular_z: head local +z",
@@ -248,7 +248,7 @@ function two_way_coupling(;
     next_video, next_flow, next_progress = 1/video_fps, flow_output_dt, progress_interval
     record_video = save_outputs && save_animation
     println("3D fish swimming: grid=$fluid_dims, n_l=$n_l, n_r=$n_r, ndof=$ndof, " *
-        "dt=$dt s, CUDA=$use_cuda, parallel=$parallel_solving, damping_rate=$damping_rate")
+        "dt=$dt s, CUDA=$using_gpu, parallel=$parallel_solving, damping_rate=$damping_rate")
     try
         if save_outputs
             mkpath(directory)

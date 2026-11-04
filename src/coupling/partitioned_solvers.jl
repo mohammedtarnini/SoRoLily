@@ -53,7 +53,7 @@ end
 
 function _advance_partitioned_solvers!(
     integrator, kinematics, Linkage, sim, acceleration_gpu, u_cpu,
-    dt_step, fluid_target, parallel_solvers;
+    dt_step, fluid_target, parallel_solving;
     kinematics_update = nothing, fluid_forcing = nothing,
     fluid_advance = nothing,
 )
@@ -69,7 +69,7 @@ function _advance_partitioned_solvers!(
     else
         _advance_fluid_to!(sim, acceleration_gpu, u_cpu, fluid_target, fluid_forcing)
     end
-    if !parallel_solvers
+    if !parallel_solving
         advance_solid()
         advance_fluid()
         return nothing
