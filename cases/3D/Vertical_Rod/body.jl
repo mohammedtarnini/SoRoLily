@@ -1,3 +1,5 @@
+# Clamped, circular-section GVS rod for the 3D flow benchmark.
+# This file constructs the solid and its matching physical fluid parameters.
 using LinearAlgebra
 using StaticArrays
 
@@ -8,19 +10,24 @@ include("../../../src/solid/MEG.jl")
 include("../../../src/solid/find_K_and_D.jl")
 
 
+# Return the linkage consumed by the shared dynamics and coupling helpers.
+# Re sets the benchmark flow/gravity scales; initial_angle_deg sets the clamp
+# orientation in the x-z plane. Lengths are metres and angles are degrees here.
 function build_body(;
     Re::Float64 = 29.139,
     initial_angle_deg::Real = 90.0,
 )
 
     # NON-DIMENSIONAL PARAMETERS
+    # AR = L/diameter; rho_ratio = solid/fluid density. K_b controls the
+    # bending-to-fluid-load ratio; Fr is used as g*diameter/inlet_velocity^2.
+    # Modulus_ratio sets axial stiffness relative to bending stiffness.
     AR::Int = 11
     rho_ratio::Float64 = 826.45
     K_b::Float64 = 534.47 * (pi / 64) / Re^2
     Fr::Float64 = 2.75 / Re^2
     Modulus_ratio::Float64 = 62500.0
 
-    # BODY RINGS
     n_l::Integer=72
     n_r::Integer=15
     inner_rings::Integer=7
@@ -37,12 +44,16 @@ function build_body(;
     r = (X -> diameter / 2,)
     Area = pi * diameter^2 / 4
 
+    # Circular-section area moment (m^4) and material properties:
+    # E: Pa; Poi: dimensionless; Eta: Pa s; Rho: kg/m^3.
     I = pi * diameter^4 / 64
     E::SVector{1,Float64} = SVector(1264.2)
     Poi::SVector{1,Float64} = SVector(0.01)
     Eta::SVector{1,Float64} = SVector(1e4)
     Rho::SVector{1,Float64} = SVector(1000.0)
 
+    # Rotate the local rod axis (+x) toward global -z. At 90 degrees the
+    # undeformed rod hangs vertically from the fixed base at the origin.
     sin_angle, cos_angle = sind(initial_angle_deg), cosd(initial_angle_deg)
     g_ini = (
         SMatrix{4,4,Float64,16}([
@@ -56,6 +67,8 @@ function build_body(;
     Gravity::Bool = true
     np::Int = 0
 
+    # No base joint coordinates: the root pose is fixed, and only the soft
+    # strain coordinates evolve. The single soft link has a circular section.
     jointtype::NTuple{1,Char} = ('N',)
     linktype::NTuple{1,Char} = ('s',)
     npie::SVector{1,Int} = SVector(2)
@@ -65,15 +78,20 @@ function build_body(;
     shear_G::SVector{1,Float64} = SVector(E[1] / (1 + Poi[1]))
 
     # FLUID PARAMETERS
+    # Recover SI fluid density, inlet speed, viscosity, and gravity from the
+    # benchmark ratios. G stores angular components first, then acceleration.
     fluid_density = Rho[1] / rho_ratio
     inlet_velocity = sqrt(E[1]*I / (K_b * fluid_density * L^3 * diameter))
     kinematic_viscosity = inlet_velocity * diameter / Re
     gravity = Fr * inlet_velocity^2 / diameter
     G::SVector{6,Float64} = SVector(0.0, 0.0, 0.0, 0.0, 0.0, -gravity)
+    # Use a separate axial modulus while retaining E for bending stiffness.
     E_axial::SVector{1,Float64} = SVector(
         Float64(Modulus_ratio) * E[1] * I / (Area * L^2))
     # shear_correction = 27 / 28
 
+    # Strain order: twist, two curvatures, extension, two shears.
+    # The rest strain is straight and unstretched along local +x.
     Phi_joint = (SMatrix{6,0,Float64,0}(),)
     xi_star_joint = (SVector(0.0, 0.0, 0.0, 0.0, 0.0, 0.0),)
     Phi_dof = (SVector(1.0, 1.0, 1.0, 1.0, 1.0, 1.0),)
@@ -81,6 +99,8 @@ function build_body(;
     dof::SVector{1,Int} = SVector(Int(sum(Phi_dof[1]) + sum(Phi_odr[1])))
     xi_star_fn = (SVector(0.0, 0.0, 0.0, 1.0, 0.0, 0.0),)
 
+    # All generalized coordinates are solved strains. The range 1:0 is empty
+    # because the clamped base contributes no rigid-body degrees of freedom.
     ndof::Int = sum(dof)
     joint_dofs::NTuple{1,UnitRange{Int}} = (1:0,)
     soft_dofs::NTuple{1,UnitRange{Int}} = (1:ndof,)
@@ -89,6 +109,8 @@ function build_body(;
     Bj1 = zeros(Float64, ndof, nact)
     n_jact::Int = 0
 
+    # Precompute dimensional quadrature, section inertia/constitutive matrices,
+    # and strain bases used by the fourth-order Magnus reconstruction.
     build_soft_link(i::Int) = begin
         Xs_i, Ws_i, nip_i = GaussQuadrature(num_of_gauss[i])
         Ws_i = ld[i] * Ws_i
@@ -96,6 +118,7 @@ function build_body(;
         Ms_i, Es_i, Gs_i = MEG(Link, i, Xs_i, Degree)
         for k in 1:nip_i
             first_row = 6 * (k - 1)
+            # Replace only axial elastic stiffness; leave bending/shear as built.
             Es_i[first_row + 4, 4] *= E_axial[i] / E[i]
             # Es_i[first_row + 5, 5] *= shear_correction
             # Es_i[first_row + 6, 6] *= shear_correction
@@ -123,12 +146,15 @@ function build_body(;
     Es = (Es1,)
     Gs = (Gs1,)
 
+    # Assemble generalized elastic stiffness and material damping matrices.
     K = findK(ndof, N, Phi, Es, Ws, nip, dof, Degree, Phi_joint)
     D = findD(ndof, N, Phi, Gs, Ws, nip, dof, Degree, Phi_joint)
 
     LocalWrench = [false]
     nCLj::Int = 0
 
+    # Material damping and gravity act in the solid solver. Fluid loading is
+    # supplied externally by the runner rather than additional fluid models.
     UnderWater::Bool = false
     OneBasis::Bool = false
     Damped::Bool = true
@@ -137,6 +163,7 @@ function build_body(;
     CEF::Bool = false
     CA::Bool = false
 
+    # No prescribed motion or actuator efforts; every strain coordinate is unknown.
     ActuationPrecompute = (
         index_q_u = 1:ndof,
         index_q_k = 1:0,
@@ -146,10 +173,12 @@ function build_body(;
         i_sig_act = Int[],
     )
 
+    # Cache inverse-pose adjoints for frame transformations in the shared solver.
     Ad_gi_inv = map(g -> Adjoint_SE3(ginv_SE3(g)), gi)
     Ad_gf_inv = map(g -> Adjoint_SE3(ginv_SE3(g)), gf)
     Ad_g_ini_inv = map(g -> Adjoint_SE3(ginv_SE3(g)), g_ini)
 
+    # Keep geometry, solver precomputations, and physical flow scales together.
     return (
         initial_angle_deg = initial_angle_deg,
         L = L,

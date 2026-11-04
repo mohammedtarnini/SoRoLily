@@ -1,0 +1,5 @@
+.venv-flow/
+__pycache__/
+diagnostics/
+outputs/
+analysis/

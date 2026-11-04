@@ -1,7 +1,3 @@
-# Run with: julia --project=. cases/3D/Vertical_Rod/new_run.jl
-# Including this file defines the case; call two_way_coupling(; Re=...) to run.
-# initial_angle_deg=:empirical starts straight at the empirical angle to horizontal.
-# Use initial_angle_deg=90.0 for a vertical rod, or a custom angle in [0, 90].
 parallel_solving = true
 include("../../../src/coupling/thread_launcher.jl")
 ensure_coupling_threads(parallel_solving)
@@ -20,7 +16,10 @@ include("../../../src/coupling/partitioned_solvers.jl")
 include("../../../src/fluid/interior_cfl.jl")
 include("../../../src/visualization/coupling_outputs_3d.jl")
 include("../../../src/visualization/rod_benchmark_outputs_3d.jl")
+include("../../../src/visualization/flow_archive_3d.jl")
 
+# Solid state is [q; qd]. Fluid generalized loads are held in p.F_gen and
+# updated at coupling times; gravity and material damping come from Linkage.
 function _new_rod_rhs!(du, qqd, p, t)
     ndof = p.Linkage.ndof
     qdd, _, _, _ = dynamicsSolver(p.Linkage, t, qqd, (), p.F_gen[])
@@ -29,6 +28,8 @@ function _new_rod_rhs!(du, qqd, p, t)
     return nothing
 end
 
+# Points are in metres; body_offset and stencil_width are in grid cells.
+# Require complete interpolation support inside the physical fluid domain.
 function _check_new_rod_domain(points, cell_size, body_offset, fluid_dims, stencil_width)
     margin = stencil_width / 2
     for axis in 1:3
@@ -42,6 +43,8 @@ function _check_new_rod_domain(points, cell_size, body_offset, fluid_dims, stenc
     return nothing
 end
 
+# Advance to a physical-time target, clipping the final substep to avoid
+# overshoot, then copy the accepted fluid velocity field back to the CPU.
 function _advance_new_rod_fluid_seconds!(sim, acceleration, u_cpu, target, forcing, fluid_time, cfl)
     # Accumulate accepted steps in Float64. Summing a long Float32 step history
     # can lose a sizeable fraction of a 1e-5 s coupling interval near t = 5 s.
@@ -63,10 +66,13 @@ function _advance_new_rod_fluid_seconds!(sim, acceleration, u_cpu, target, forci
 end
 
 
+# Run the clamped rod in uniform +x flow and return histories, final solver
+# state, coupling arrays, and output paths. Physical time is in seconds.
+# Angle history measures the base-to-tip chord relative to horizontal flow.
 function two_way_coupling(;
     Re = 50,
     initial_angle_deg = 90, # degrees from horizontal, or :empirical
-    tf = 30,                      # s
+    tf = 7.5,                      # s
     dt = 1e-4,                      # s; coupling interval
     alpha = 3.18e5,                 # N/m^3
     beta = 63.8,                    # N*s/m^3
@@ -74,26 +80,32 @@ function two_way_coupling(;
     cfl = 1.0,
     fluid_T = Float32,
     stencil_width = 4,
+    # Backend/display options; live_steaming retains the existing API spelling.
     use_gpu = true,
     parallel_solvers = parallel_solving,
     live_steaming = true,
     live_plot_fps = 10.0,
+    # File exports are gated by save_outputs. State history may also be kept
+    # in memory; full flow archives are sampled independently of video.
     save_outputs = true,
     save_animation = true,
     save_plots = true,
     save_state_history = false,
+    save_flow_fields = true,      # full staggered velocity for offline Q/vorticity
+    flow_output_dt = 0.05,        # s; independent of video sampling, ~1 GB at tf=7.5
     video_fps = 30,
     max_video_frames = 300,
     volume_max_side = 64,
     volume_field = :speed,       # velocity magnitude (m/s)
     deflection_output_dt = 0.001, # s
     progress_interval = 0.01,    # s
-    filename = "newest_VERTICAL_ROD_Re50",
+    filename = "Vertical_Rod",
     directory = @__DIR__,
 )
 
-    (initial_angle_deg === :empirical || initial_angle_deg isa Real) ||
-        throw(ArgumentError("initial_angle_deg must be :empirical or a number in [0, 90]."))
+    # Build once to obtain physical scales and the empirical reference angle.
+    # Empirical initialization rotates a straight rod; it does not preload a
+    # deformed equilibrium shape.
     Linkage = build_body(; Re=Float64(Re),
         initial_angle_deg=initial_angle_deg === :empirical ? 90.0 : initial_angle_deg)
     empirical_angle = empirical_rod_deflection_angle(;
@@ -108,12 +120,16 @@ function two_way_coupling(;
     inlet_velocity = Linkage.inlet_velocity
     fluid_density = Linkage.fluid_density
     kinematic_viscosity = Linkage.kinematic_viscosity
+    # The x-domain extent sets a uniform cell size; other extents follow
+    # fluid_dims. body_offset translates the clamped root into grid coordinates.
     box_length = 1.8 * Linkage.L
     cell_size = box_length / fluid_dims[1]
     body_offset = (0.2 * fluid_dims[1], 0.5 * fluid_dims[2], 0.75 * fluid_dims[3])
     time = collect(0.0:Float64(dt):Float64(tf))
     time[end] < tf && push!(time, Float64(tf))
 
+    # Start with zero deformation/velocity relative to g_ini. The mutable load
+    # reference is shared with the ODE right-hand side.
     F_gen_ref = Ref(zeros(Float64, ndof))
     prob = ODEProblem(_new_rod_rhs!, zeros(2ndof), (0.0, Float64(tf)),
                       (; Linkage, F_gen=F_gen_ref))
@@ -134,12 +150,16 @@ function two_way_coupling(;
     fluid_time = Ref(0.0)
     advance_fluid = (sim, acceleration, u, target, forcing) ->
         _advance_new_rod_fluid_seconds!(sim, acceleration, u, target, forcing, fluid_time, cfl)
+    # Marker transfer uses CPU arrays even for GPU flow solves. Copy the
+    # resulting acceleration to the selected backend before advancing fluid.
     u_cpu = Array(sim.flow.u)
     coupling_acceleration = zeros(fluid_T, size(sim.flow.f))
     coupling_acceleration_gpu = similar(sim.flow.f)
     stencil_state = build_staggered_peskin_cache_3d(points;
         cell_size, fluid_dims, body_offset, stencil_width, time=0.0)
     point_velocities = interpolate_waterlily_staggered_velocity_to_points_3d(u_cpu, stencil_state, cell_size)
+    # Slip is fluid minus solid velocity. Integrated and instantaneous slip
+    # produce traction; marker-area weighting gives forces on the rod.
     velocity_difference = point_velocities .- body_velocities
     integrated_velocity_difference = zeros(size(velocity_difference))
     coupling_force = (alpha .* integrated_velocity_difference .+ beta .* velocity_difference) * area_weights
@@ -151,6 +171,8 @@ function two_way_coupling(;
         cell_size, fluid_density)
     copyto!(coupling_acceleration_gpu, coupling_acceleration)
 
+    # Histories include t=0 and every coupling time. Vector histories have
+    # three rows; optional state-history columns contain [q; qd].
     tip_history = Matrix{Float64}(undef, 3, length(time))
     force_history = similar(tip_history)
     angle_history = Vector{Float64}(undef, length(time))
@@ -165,6 +187,28 @@ function two_way_coupling(;
     bending_number = Linkage.Es[1][2, 2] / (fluid_density * inlet_velocity^2 * Linkage.L^3 * Linkage.diameter)
     froude_number = Linkage.gravity * Linkage.diameter / inlet_velocity^2
 
+    # Full staggered fields and metadata support offline analysis, separately
+    # from the reduced volumes sampled for visualization.
+    flow_archive = save_outputs && save_flow_fields ? init_flow_archive_3d(
+        directory, filename, u_cpu, points; cell_size, body_offset, output_dt=flow_output_dt,
+        parameters=Dict{String,Any}(
+            "tf_s" => Float64(tf), "coupling_dt_s" => Float64(dt),
+            "Re" => Float64(reynolds), "inlet_velocity_m_per_s" => Float64(inlet_velocity),
+            "kinematic_viscosity_m2_per_s" => Float64(kinematic_viscosity),
+            "fluid_density_kg_per_m3" => Float64(fluid_density),
+            "rod_length_m" => Float64(Linkage.L), "rod_diameter_m" => Float64(Linkage.diameter),
+            "initial_angle_deg" => Float64(Linkage.initial_angle_deg),
+            "alpha_N_per_m3" => Float64(alpha), "beta_N_s_per_m3" => Float64(beta),
+        ),
+    ) : nothing
+    next_flow_frame = 1
+    if flow_archive !== nothing
+        save_flow_snapshot_3d!(flow_archive, u_cpu, points, integrator.u, 0.0)
+        println("Full-resolution flow snapshots: ", flow_archive.directory)
+    end
+
+    # Video follows physical time; live refreshes follow wall time. Bound the
+    # stored video frame count without changing the coupling time step.
     video_snapshots = NamedTuple[]
     record_video = save_outputs && save_animation
     frame_count = tf == 0 ? 1 : min(max_video_frames, max(2, ceil(Int, tf * video_fps) + 1))
@@ -192,6 +236,7 @@ function two_way_coupling(;
         end
         for k in 2:length(time)
             target, dt_step = time[k], time[k] - time[k-1]
+            # Advance solid and fluid with previous coupling loads held fixed.
             _advance_partitioned_solvers!(integrator, kinematics, Linkage, sim,
                 coupling_acceleration_gpu, u_cpu, dt_step, target, parallel_solvers;
                 kinematics_update=update_coupling_kinematics_3d!,
@@ -199,14 +244,18 @@ function two_way_coupling(;
             isapprox(integrator.t, target; atol=1e-12, rtol=1e-10) && all(isfinite, integrator.u) ||
                 error("Solid solve failed at t=$(integrator.t) s; requested $target s.")
             all(isfinite, u_cpu) || error("Nonfinite fluid velocity at t=$target s; check dt and traction gains.")
+            # Refresh moving stencils before evaluating loads for the next step.
             _check_new_rod_domain(points, cell_size, body_offset, fluid_dims, stencil_width)
             update_staggered_peskin_cache_3d!(stencil_state, points; time=target)
+            # Integrate the previous slip over this interval, then replace it
+            # with slip evaluated at the new solid/fluid state.
             integrated_velocity_difference .+= dt_step .* velocity_difference
             point_velocities = interpolate_waterlily_staggered_velocity_to_points_3d(u_cpu, stencil_state, cell_size)
             velocity_difference .= point_velocities .- body_velocities
             area_weights = coupling_area_weights_3d(Linkage, points; normalize=false)
             coupling_force .= (alpha .* integrated_velocity_difference .+ beta .* velocity_difference) * area_weights
             update_coupling_loads_3d!(kinematics, coupling_force)
+            # Notify the ODE solver that its externally supplied load has changed.
             u_modified!(integrator, true)
             spread_coupling_force_to_waterlily_3d!(coupling_acceleration, coupling_force, stencil_state;
                 cell_size, fluid_density)
@@ -218,6 +267,12 @@ function two_way_coupling(;
             slip_history[k] = sqrt(maximum(sum(abs2, velocity_difference; dims=1)))
             save_state_history && (qqd_history[:, k] .= integrator.u)
             finished = k == length(time)
+            if flow_archive !== nothing &&
+               (target + 16eps(max(target, 1.0)) >= next_flow_frame * flow_output_dt || finished)
+                save_flow_snapshot_3d!(flow_archive, u_cpu, points, integrator.u, target)
+                # Store actual accepted times; skip duplicate frames if output_dt < dt.
+                next_flow_frame = floor(Int, (target + 16eps(max(target, 1.0))) / flow_output_dt) + 1
+            end
             capture_video = record_video && next_video_frame <= frame_count &&
                 target + 16eps(max(target, 1.0)) >= video_frame_times[next_video_frame]
             capture_live = live_steaming && live_plot.active[] && (time_ns() >= next_live_wall || finished)
@@ -249,6 +304,8 @@ function two_way_coupling(;
         live_plot_3d!(live_plot; close=true)
     end
 
+    # Export displacement/angle data and optional graphics. The empirical
+    # angle is a comparison value, not an imposed final state.
     output_files = save_outputs ? save_coupling_outputs_3d(
         video_snapshots, time, tip_history, Linkage, fluid_dims;
         filename, directory, video_fps, save_animation, save_deflection_plot=save_plots,
@@ -258,11 +315,14 @@ function two_way_coupling(;
         time, tip_history, angle_history, force_history, slip_history;
         filename, directory, save_plot=save_plots, empirical_angle,
     ) : (; angle_data_file=nothing, angle_plot_file=nothing)
-    output_files = (; output_files..., angle_files...)
+    flow_directory = flow_archive === nothing ? nothing : flow_archive.directory
+    output_files = (; output_files..., angle_files..., flow_directory)
     println("Final rod angle at ", last(time), " s: ", round(last(angle_history); digits=4),
         " degrees; empirical reference: ", round(empirical_angle; digits=4), " degrees")
     save_outputs && println("Saved angle history: ", angle_files.angle_data_file)
     record_video && println("Saved animation: ", output_files.video_file)
+    flow_archive !== nothing && println("Saved ", flow_archive.count[], " flow snapshots: ", flow_directory)
+    # Final solver/cache arrays may share storage; histories retain sampled states.
     return (; Linkage, time, qqd_history, tip_history, angle_history, force_history, slip_history,
         reynolds, bending_number, froude_number, empirical_angle, alpha, beta,
         inlet_velocity, fluid_density, kinematic_viscosity, cell_size, body_offset,

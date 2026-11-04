@@ -1,6 +1,9 @@
 using LinearAlgebra
 
 include("../../util.jl")
+if !isdefined(@__MODULE__, :coupling_section_radii_3d)
+    include("../geometry/section_radii_3d.jl")
+end
 
 struct CouplingInterval3D
     H::Float64
@@ -75,7 +78,7 @@ function build_linkage_kinematics_3d(Linkage)
     isempty(soft_links) && throw(ArgumentError("3D coupling requires a soft-link surface."))
     joint_dofs = [collect(Int, dof_indices(Linkage.joint_dofs, i)) for i in 1:N]
     soft_dofs = [collect(Int, dof_indices(Linkage.soft_dofs, i)) for i in 1:N]
-    station_grid = collect(range(0.0, 1.0; length=n_l))
+    station_grid = coupling_station_coordinates_3d(Linkage)
     inner_rings = hasproperty(Linkage, :inner_rings) ? Linkage.inner_rings : 0
     inner_rings >= 0 || throw(ArgumentError("inner_rings must be nonnegative."))
     radius_fractions = ones(n_l)
@@ -95,9 +98,9 @@ function build_linkage_kinematics_3d(Linkage)
         link_point_offsets[i] = (soft_index - 1) * n_l * n_r
         for k in 1:n_l, j in 1:n_r
             ip = link_point_offsets[i] + (k - 1) * n_r + j
-            radius = Float64(Linkage.r[i](station_grid[k])) * radius_fractions[k]
-            local_offsets[2, ip] = radius * cos(angles[j])
-            local_offsets[3, ip] = radius * sin(angles[j])
+            radius_y, radius_z = coupling_section_radii_3d(Linkage, i, station_grid[k])
+            local_offsets[2, ip] = radius_fractions[k] * radius_y * cos(angles[j])
+            local_offsets[3, ip] = radius_fractions[k] * radius_z * sin(angles[j])
         end
     end
 

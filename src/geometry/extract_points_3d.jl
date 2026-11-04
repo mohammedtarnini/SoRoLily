@@ -1,6 +1,9 @@
 using LinearAlgebra
 
 include("../../util.jl")
+if !isdefined(@__MODULE__, :coupling_section_radii_3d)
+    include("section_radii_3d.jl")
+end
 
 function extract_points_3d(
     Linkage,
@@ -27,7 +30,7 @@ function extract_points_3d(
     theta = collect(range(zero(T), 2 * pi * one(T), length = n_r))
     cos_theta = cos.(theta)
     sin_theta = sin.(theta)
-    Xs_plot = collect(range(zero(T), one(T), length = n_l))
+    Xs_plot = coupling_station_coordinates_3d(Linkage, T)
     g_ini = zeros(T, gdim * N, gdim)
     gi = zeros(T, gdim * N, gdim)
     gf = zeros(T, gdim * N, gdim)
@@ -40,10 +43,10 @@ function extract_points_3d(
     g_tip = zeros(T, gdim * N, gdim)
     ipt = 1
 
-    function append_ring!(g_ring, radius)
+    function append_ring!(g_ring, radius_y, radius_z=radius_y)
         for j in 1:n_r
-            y_local = radius * cos_theta[j]
-            z_local = radius * sin_theta[j]
+            y_local = radius_y * cos_theta[j]
+            z_local = radius_z * sin_theta[j]
             points[1, ipt] = g_ring[1, 2] * y_local + g_ring[1, 3] * z_local + g_ring[1, 4]
             points[2, ipt] = g_ring[2, 2] * y_local + g_ring[2, 3] * z_local + g_ring[2, 4]
             points[3, ipt] = g_ring[3, 2] * y_local + g_ring[3, 3] * z_local + g_ring[3, 4]
@@ -69,15 +72,15 @@ function extract_points_3d(
             q_here = @view q[soft_dofs_here]
             g_here = g_here * gi[block_rows(i, gdim), :]
 
-            base_radius = Linkage.r[i](zero(T))
+            base_y, base_z = coupling_section_radii_3d(Linkage, i, zero(T))
             close_ends && append_ring!(g_here, zero(T))
             for ring in 1:inner_rings
                 radius_fraction = (one(T)) * ring / (inner_rings + 1)
-                append_ring!(g_here, radius_fraction * base_radius)
+                append_ring!(g_here, radius_fraction * base_y, radius_fraction * base_z)
             end
 
             for k in 1:n_l
-                append_ring!(g_here, Linkage.r[i](Xs_plot[k]))
+                append_ring!(g_here, coupling_section_radii_3d(Linkage, i, Xs_plot[k])...)
 
                 if k < n_l
                     gstep, _ = soft_interval_kinematics(
@@ -87,10 +90,10 @@ function extract_points_3d(
                 end
             end
 
-            tip_radius = Linkage.r[i](one(T))
+            tip_y, tip_z = coupling_section_radii_3d(Linkage, i, one(T))
             for ring in inner_rings:-1:1
                 radius_fraction = (one(T)) * ring / (inner_rings + 1)
-                append_ring!(g_here, radius_fraction * tip_radius)
+                append_ring!(g_here, radius_fraction * tip_y, radius_fraction * tip_z)
             end
 
             close_ends && append_ring!(g_here, zero(T))

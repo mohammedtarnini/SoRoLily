@@ -14,7 +14,7 @@ end
         kinematic_viscosity, fluid_density, solid_density, gravity)
 
 Return the equilibrium angle to the horizontal flow, in degrees, from the
-Silva-Leon correlation used in SophT's `flow_past_rod_case.py`. Supply velocity
+Silva-Leon correlation for flow past a flexible rod. Supply velocity
 in m/s, diameter in m, kinematic viscosity in m²/s, densities in kg/m³, and
 gravitational acceleration in m/s². The correlation assumes a rod denser than
 the fluid and positive gravity. Zero inlet velocity returns 90 degrees.

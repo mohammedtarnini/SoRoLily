@@ -3,7 +3,7 @@ using OrdinaryDiffEq
 using OrdinaryDiffEqBDF
 using ParametricBodies
 
-include("Examples/circle_and_horizontal_plate.jl")
+include("../Flagella/body.jl")
 include("../../../src/solid/DynamicsSolver.jl")
 include("../../../src/visualization/plot_points_2D.jl")
 include("../../../src/geometry/extract_points_2d.jl")
@@ -78,10 +78,43 @@ function rhs_free!(du, qqd, p, t)
     return nothing
 end
 
-function main(; tf = 5.0, dt = 1e-3, alg = QNDF(), reltol = 1e-6, abstol = 1e-8)
+"""
+Save global x/y positions in metres at each saved time in seconds.
+Point IDs follow extract_points_2d: link, longitudinal station, then radial point.
+The file is replaced on each run; rows are streamed without retaining a point history.
+"""
+function write_point_positions_2d(path, Linkage, time, qqd_history)
+    size(qqd_history, 2) == length(time) ||
+        throw(DimensionMismatch("State history must have one column per timestamp."))
+    npoints = count(t -> !(t in ('r', "r")), Linkage.linktype) * Linkage.n_l * Linkage.n_r
+    output_path = abspath(path)
+    mkpath(dirname(output_path))
+    open(output_path, "w") do io
+        print(io, "time_s")
+        for j in 1:npoints
+            print(io, ",x_", j, "_m,y_", j, "_m")
+        end
+        println(io)
+        for k in eachindex(time)
+            points = extract_points_2d(Linkage, @view qqd_history[:, k])
+            print(io, time[k])
+            for j in axes(points, 2)
+                print(io, ',', points[1, j], ',', points[2, j])
+            end
+            println(io)
+        end
+    end
+    return output_path
+end
+
+function main(; tf = 3.0, dt = 1e-3, alg = QNDF(), reltol = 1e-6, abstol = 1e-8,
+              positions_file = joinpath(@__DIR__, "point_positions.csv"))
+    isfinite(dt) && dt > 0 || throw(ArgumentError("dt must be finite and positive."))
+    isfinite(tf) && tf >= 0 || throw(ArgumentError("tf must be finite and nonnegative."))
     Linkage = build_body()
     t0 = 0.0
     save_times = collect(t0:dt:tf)
+    save_times[end] < tf && push!(save_times, Float64(tf))
     T = Float64
 
     ndof = Linkage.ndof
@@ -103,13 +136,8 @@ function main(; tf = 5.0, dt = 1e-3, alg = QNDF(), reltol = 1e-6, abstol = 1e-8)
         end
     end
 
-    for k in eachindex(time)
-        qqd = @view qqd_history[:, k]
-
-        points = extract_points_2d(Linkage, qqd)
-        body = points_to_dynamic_nurbs_body_2d(points)
-        jacobians = ring_jacobians(Linkage, @view qqd[1:ndof])
-    end
+    output_path = write_point_positions_2d(positions_file, Linkage, time, qqd_history)
+    println("Saved point positions: ", output_path)
 
     return Linkage, time, qqd_history
 end
