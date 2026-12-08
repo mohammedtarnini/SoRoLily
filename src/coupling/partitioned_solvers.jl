@@ -24,7 +24,7 @@ function _advance_fluid_to!(sim, acceleration_gpu, u_cpu, fluid_target)
 end
 
 function _advance_fluid_to!(sim, acceleration_gpu, u_cpu, fluid_target, fluid_forcing;
-                            cfl_proposal = nothing)
+                            cfl_proposal = nothing, copy_velocity = true)
     # Scale roundoff to the requested time. A floor at one skips legitimate
     # short physical steps when the fluid uses Float32.
     tolerance = 4 * eps(eltype(sim.flow.Δt)) * abs(fluid_target)
@@ -47,7 +47,7 @@ function _advance_fluid_to!(sim, acceleration_gpu, u_cpu, fluid_target, fluid_fo
         sim_time(sim) > previous_time ||
             error("WaterLily time did not advance toward the coupling target.")
     end
-    copyto!(u_cpu, sim.flow.u)
+    copy_velocity && copyto!(u_cpu, sim.flow.u)
     return nothing
 end
 
