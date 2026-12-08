@@ -1,10 +1,46 @@
 using GeometryBasics
+if !isdefined(@__MODULE__, :RigidSurface3D)
+    include("rigid_surface_3d.jl")
+end
 
 function points_to_mesh(
     Linkage,
     points,
     caps::Bool = true,
 )
+    if hasproperty(Linkage, :N)
+        soft_links = [i for i in 1:Linkage.N if !(Linkage.linktype[i] in ('r', "r"))]
+        rigid_links = [i for i in 1:Linkage.N if rigid_surface_3d(Linkage, i) !== nothing]
+        if length(soft_links) > 1 || !isempty(rigid_links)
+            # Each link is a separate closed component. Never bridge adjacent
+            # branches merely because their surface points are consecutive.
+            rigid_count = sum(i -> size(rigid_surface_3d(Linkage,i).vertices,2), rigid_links; init=0)
+            soft_count = size(points,2) - rigid_count
+            soft_count >= 0 || throw(DimensionMismatch("missing rigid surface points"))
+            per_soft = isempty(soft_links) ? 0 : div(soft_count, length(soft_links))
+            soft_count == per_soft*length(soft_links) && per_soft % Linkage.n_r == 0 ||
+                throw(DimensionMismatch("surface point layout does not match linkage"))
+            vertices = GeometryBasics.Point{3,eltype(points)}[]
+            faces = GeometryBasics.TriangleFace{Int}[]
+            offset = 0
+            for _ in soft_links
+                component = points_to_mesh((; n_r=Linkage.n_r), @view(points[:,offset+1:offset+per_soft]), caps)
+                vertex_offset = length(vertices)
+                append!(vertices, GeometryBasics.coordinates(component))
+                append!(faces, [GeometryBasics.TriangleFace{Int}(Tuple(f) .+ vertex_offset) for f in GeometryBasics.faces(component)])
+                offset += per_soft
+            end
+            for i in rigid_links
+                surface = rigid_surface_3d(Linkage, i)
+                count = size(surface.vertices,2)
+                vertex_offset = length(vertices)
+                append!(vertices, [GeometryBasics.Point{3,eltype(points)}(points[:,j]) for j in offset+1:offset+count])
+                append!(faces, [GeometryBasics.TriangleFace{Int}(Tuple(f) .+ vertex_offset) for f in eachcol(surface.faces)])
+                offset += count
+            end
+            return GeometryBasics.Mesh(vertices, faces)
+        end
+    end
     n_r = Linkage.n_r
 
     atol = 1e-6

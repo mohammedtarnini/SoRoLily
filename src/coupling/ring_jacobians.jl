@@ -1,3 +1,7 @@
+if !isdefined(@__MODULE__, :coupling_station_coordinates_2d)
+    include("../geometry/coupling_stations_2d.jl")
+end
+
 using LinearAlgebra
 
 include("../../util.jl")
@@ -12,7 +16,8 @@ function ring_jacobians(Linkage, q)
     T = eltype(q)
 
     q_vec = T.(collect(q))
-    ring_Xs = collect(range(zero(T), one(T), length = n_l))
+    ring_Xs = gdim == 3 ? coupling_station_coordinates_2d(Linkage, T) :
+        collect(range(zero(T), one(T), length = n_l))
     jacobians = Vector{Matrix{T}}(undef, N * n_l)
 
     g_ini = zeros(T, gdim * N, gdim)

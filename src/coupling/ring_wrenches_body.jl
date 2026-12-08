@@ -1,3 +1,7 @@
+if !isdefined(@__MODULE__, :coupling_station_coordinates_2d)
+    include("../geometry/coupling_stations_2d.jl")
+end
+
 using LinearAlgebra
 
 include("../../util.jl")
@@ -39,7 +43,8 @@ function ring_wrenches_body(Linkage, qqd, point_forces)
         eltype(point_forces),
     )
     q = T.(collect(@view qqd[1:ndof]))
-    ring_Xs = collect(range(zero(T), one(T), length = n_l))
+    ring_Xs = gdim == 3 ? coupling_station_coordinates_2d(Linkage, T) :
+        collect(range(zero(T), one(T), length = n_l))
     cross_section_samples = gdim == 3 ?
                             collect(range(-one(T), one(T), length = n_r)) :
                             collect(range(zero(T), 2 * T(pi), length = n_r))

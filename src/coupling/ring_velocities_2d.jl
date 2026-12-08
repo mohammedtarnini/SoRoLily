@@ -1,3 +1,7 @@
+if !isdefined(@__MODULE__, :coupling_station_coordinates_2d)
+    include("../geometry/coupling_stations_2d.jl")
+end
+
 using LinearAlgebra
 
 include("../../util.jl")
@@ -14,7 +18,7 @@ function ring_velocities_2d(Linkage, qqd)
     T = promote_type(_numeric_type(qqd), _numeric_type(Linkage))
     q = T.(collect(@view qqd[1:ndof]))
     qd = T.(collect(@view qqd[ndof+1:2*ndof]))
-    ring_Xs = collect(range(zero(T), one(T), length = n_l))
+    ring_Xs = coupling_station_coordinates_2d(Linkage, T)
     radial_points = collect(range(-one(T), one(T), length = n_r))
     soft_links = [i for i in 1:N if !(Linkage.linktype[i] == "r" || Linkage.linktype[i] == 'r')]
 

@@ -1,3 +1,7 @@
+if !isdefined(@__MODULE__, :coupling_station_coordinates_2d)
+    include("coupling_stations_2d.jl")
+end
+
 using LinearAlgebra
 
 include("../../util.jl")
@@ -18,7 +22,7 @@ function extract_points_2d(Linkage, qqd)
     q = @view qqd[1:ndof]
     T = eltype(points)
     radial_points = collect(range(-one(T), one(T), length = n_r))
-    Xs_plot = collect(range(zero(T), one(T), length = n_l))
+    Xs_plot = coupling_station_coordinates_2d(Linkage, T)
     g_ini = zeros(T, gdim * N, gdim)
     gi = zeros(T, gdim * N, gdim)
     gf = zeros(T, gdim * N, gdim)
