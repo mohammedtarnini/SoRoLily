@@ -1,5 +1,8 @@
 using LinearAlgebra
 include("../../util.jl")
+if !isdefined(@__MODULE__, :_buoyancy_parameters)
+    include("buoyancy.jl")
+end
 
 function dynamicsSolver(Linkage, t, qqd, action = (), F_gen = nothing)
     ndof = Linkage.ndof
@@ -20,6 +23,7 @@ function dynamicsSolver(Linkage, t, qqd, action = (), F_gen = nothing)
     gdim = Linkage.gdim
     g_ini = Linkage.g_ini
     G = Linkage.Gravity ? collect(T, Linkage.G) : zeros(T, twist_dim)
+    buoyancy = _buoyancy_parameters(Linkage,T)
 
     M = zeros(T, ndof, ndof)
     F = zeros(T, ndof)
@@ -47,9 +51,8 @@ function dynamicsSolver(Linkage, t, qqd, action = (), F_gen = nothing)
 
     for i in 1:N
         if Linkage.UnderWater
-            # TODO: Reduce gravity by buoyancy and add hydrodynamic terms.
-            # Example:
-            # G = G * (1 - Rho_water / Rho_body)
+            # Analytic added mass/drag remain unimplemented. Explicit buoyancy
+            # is controlled separately, without modifying gravity or fluid loads.
         end
 
         if iLpre[i] > 0
@@ -129,8 +132,31 @@ function dynamicsSolver(Linkage, t, qqd, action = (), F_gen = nothing)
         link_type = Linkage.linktype[i]
 
         if link_type == "r" || link_type == 'r'
-            # TODO: Rigid-link path.
-            # Add rigid-link mass, gravity, Coriolis, and final transform here.
+            # Ms is an integrated spatial inertia expressed at gi, with angular
+            # coordinates first. Off-diagonal COM terms must be retained.
+            g_here = g_here * Linkage.gi[i]
+            A = Linkage.Ad_gi_inv[i]
+            J_here, Jd_here = A * J_here, A * Jd_here
+            eta_here, psi_here = A * eta_here, A * psi_here
+            inertia = Linkage.Ms[i]
+            if !isempty(inertia)
+                size(inertia) == (twist_dim, twist_dim) ||
+                    throw(DimensionMismatch("rigid link $i requires an integrated spatial inertia"))
+                store_signal!(g, J, Jd, i_sig, g_here, J_here, Jd_here, gdim, twist_dim)
+                i_sig += 1
+                Qtemp = J_here' * inertia
+                M .+= Qtemp * J_here
+                F .+= Qtemp * Adjoint_lie(ginv_lie(g_here)) * G
+                if buoyancy !== nothing
+                    F .+= J_here' * _buoyancy_wrench(Linkage,i,g_here,inertia,buoyancy)
+                end
+                F .-= Qtemp * psi_here + J_here' * coadjoint_lie(eta_here) * inertia * eta_here
+            end
+            # Empty inertia denotes a massless virtual frame (legacy cases).
+            g_here = g_here * Linkage.gf[i]
+            A = Linkage.Ad_gf_inv[i]
+            J_here, Jd_here = A * J_here, A * Jd_here
+            eta_here, psi_here = A * eta_here, A * psi_here
         end
 
         # Soft-link path.
@@ -175,6 +201,9 @@ function dynamicsSolver(Linkage, t, qqd, action = (), F_gen = nothing)
                     M_here = Ws[ii] * Ms[rows, :]
 
                     F .+= J_here' * M_here * Adjoint_lie(ginv_lie(g_here)) * G
+                    if buoyancy !== nothing
+                        F .+= J_here' * _buoyancy_wrench(Linkage,i,g_here,M_here,buoyancy)
+                    end
 
                     if Linkage.UnderWater
                         # TODO: Added mass and drag/lift at quadrature point ii.
@@ -299,6 +328,9 @@ function dynamicsSolver(Linkage, t, qqd, action = (), F_gen = nothing)
                         M_here = Ws[ii] * Ms[rows, :]
 
                         F .+= J_here' * M_here * Adjoint_lie(ginv_lie(g_here)) * G
+                        if buoyancy !== nothing
+                            F .+= J_here' * _buoyancy_wrench(Linkage,i,g_here,M_here,buoyancy)
+                        end
 
                         if Linkage.UnderWater
                             # TODO: Added mass and drag/lift at quadrature point ii.

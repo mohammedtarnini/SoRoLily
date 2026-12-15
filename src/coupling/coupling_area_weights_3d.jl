@@ -2,6 +2,9 @@ using LinearAlgebra
 if !isdefined(@__MODULE__, :surface_rings_3d)
     include("../geometry/section_radii_3d.jl")
 end
+if !isdefined(@__MODULE__, :RigidSurface3D)
+    include("../geometry/rigid_surface_3d.jl")
+end
 
 """
     coupling_area_weights_3d(Linkage, points; normalize=true)
@@ -18,6 +21,8 @@ triangle's area.
 With `normalize=false`, the weights sum to the triangulated surface area in
 physical length squared. Otherwise they sum to one, matching the 2D penalty
 coupling convention. Storage is linear in the number of markers.
+Explicit rigid vertices follow the soft rings; each rigid triangle contributes
+one third of its area to each vertex. No area is added between separate links.
 """
 function coupling_area_weights_3d(Linkage, points; normalize::Bool=true)
     n_l, n_r = Linkage.n_l, Linkage.n_r
@@ -25,8 +30,9 @@ function coupling_area_weights_3d(Linkage, points; normalize::Bool=true)
         throw(ArgumentError("surface quadrature requires n_l >= 2 and n_r >= 3."))
     soft_links = [i for i in 1:Linkage.N if !(Linkage.linktype[i] in ('r', "r"))]
     stations = coupling_station_coordinates_3d(Linkage)
-    rings = [surface_rings_3d(Linkage,i,stations) for i in soft_links]
-    expected_points = sum(ring.points for link_rings in rings for ring in link_rings;init=0)
+    rings = [surface_rings_3d(Linkage,i,stations) for i in 1:Linkage.N]
+    point_ranges = surface_point_ranges_3d(Linkage,rings)
+    expected_points = sum(length,point_ranges)
     size(points) == (3, expected_points) ||
         throw(DimensionMismatch("expected a 3 x $expected_points surface marker array."))
     all(isfinite, points) || throw(ArgumentError("surface points must be finite."))
@@ -42,10 +48,9 @@ function coupling_area_weights_3d(Linkage, points; normalize::Bool=true)
         weights[b] += share
         weights[c] += share
     end
-    next_marker = 1
-    for (i,link_rings) in zip(soft_links,rings)
-        ranges = surface_marker_ranges_3d(link_rings,next_marker)
-        next_marker = last(last(ranges))+1
+    for i in soft_links
+        first_marker = first(point_ranges[i])+soft_base_marker_count_3d(Linkage,i)
+        ranges = surface_marker_ranges_3d(rings[i],first_marker)
         repeated_seam = all(ranges) do markers
             norm(@view(points[:, first(markers)]) - @view(points[:, last(markers)])) <= seam_tolerance
         end
@@ -71,6 +76,24 @@ function coupling_area_weights_3d(Linkage, points; normalize::Bool=true)
                     add_triangle!(face...)
                 end
             end
+        end
+    end
+    for i in soft_links
+        cap_surfaces = ((soft_base_surface_3d(Linkage,i),first(point_ranges[i])-1),
+            (soft_tip_surface_3d(Linkage,i),first(soft_tip_point_range_3d(Linkage,i,point_ranges[i]))-1))
+        for (surface,offset) in cap_surfaces
+            surface === nothing && continue
+            for face in eachcol(surface.faces)
+                add_triangle!((face .+ offset)...)
+            end
+        end
+    end
+    for i in 1:Linkage.N
+        surface = rigid_surface_3d(Linkage,i)
+        surface === nothing && continue
+        offset = first(point_ranges[i])-1
+        for face in eachcol(surface.faces)
+            add_triangle!((face .+ offset)...)
         end
     end
     total_area = sum(weights)

@@ -354,10 +354,9 @@ function two_way_coupling(;
         dt, alpha, beta, cell_size, body_offset, deflection_output_dt, case_title = "Rotating flagella",
     ) : (; deflection_file = nothing, deflection_data_file = nothing, video_file = nothing)
     flow_directory = flow_archive === nothing ? nothing : flow_archive.directory
-    output_files = (; output_files..., diagnostics_file, state_history_file, sensor_file, flow_directory)
+    output_files = (; output_files..., state_history_file, sensor_file, flow_directory)
     flow_archive !== nothing && println("Saved ", flow_archive.count[], " flow snapshots: ", flow_directory)
     !isnothing(state_history_file) && println("Saved flagella state history: ", state_history_file)
-    save_outputs && println("Saved flagella diagnostics: ", diagnostics_file)
     record_video && println("Saved animation: ", output_files.video_file)
     # Return final simulation/cache state alongside histories and output paths.
     return (; Linkage, time, qqd_history, tip_history, force_history, sensor_wrench_history, slip_history,

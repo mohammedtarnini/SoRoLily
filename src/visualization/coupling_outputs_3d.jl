@@ -3,6 +3,9 @@
 if !isdefined(@__MODULE__, :surface_rings_3d)
     include("../geometry/section_radii_3d.jl")
 end
+if !isdefined(@__MODULE__, :RigidSurface3D)
+    include("../geometry/rigid_surface_3d.jl")
+end
 
 """
     capture_coupling_snapshot_3d(u_cpu, points, time, body_offset,
@@ -119,15 +122,15 @@ function _coupling_surface_matrices_3d(snapshot, Linkage)
     points = snapshot.points
     soft_links = [i for i in 1:Linkage.N if !(Linkage.linktype[i] in ('r',"r"))]
     stations = coupling_station_coordinates_3d(Linkage)
-    layouts = [surface_rings_3d(Linkage,i,stations) for i in soft_links]
-    count = sum(ring.points for rings in layouts for ring in rings;init=0)
+    layouts = [surface_rings_3d(Linkage,i,stations) for i in 1:Linkage.N]
+    point_ranges = surface_point_ranges_3d(Linkage,layouts)
+    count = sum(length,point_ranges)
     size(points) == (3,count) ||
         throw(DimensionMismatch("snapshot points do not match the linkage's soft-link rings."))
     surfaces = NTuple{3,Matrix{float(eltype(points))}}[]
-    first_marker = 1
-    for (i,rings) in zip(soft_links,layouts)
-        ranges = surface_marker_ranges_3d(rings,first_marker)
-        first_marker = last(last(ranges))+1
+    for i in soft_links
+        first_marker = first(point_ranges[i])+soft_base_marker_count_3d(Linkage,i)
+        ranges = surface_marker_ranges_3d(layouts[i],first_marker)
         start = 1
         for k in eachindex(ranges)
             same_count = k<length(ranges) && length(ranges[k])==length(ranges[k+1])
@@ -150,6 +153,29 @@ function _coupling_surface_matrices_3d(snapshot, Linkage)
             start=k+1
         end
     end
+    return surfaces
+end
+
+"""Explicit rigid meshes and supplemental soft-base disks in a snapshot."""
+function _coupling_rigid_surfaces_3d(snapshot,Linkage)
+    (hasproperty(Linkage,:rigid_surfaces) || hasproperty(Linkage,:soft_base_surfaces) || hasproperty(Linkage,:soft_tip_surfaces)) || return NamedTuple[]
+    ranges = surface_point_ranges_3d(Linkage)
+    surfaces = NamedTuple[]
+    for i in 1:Linkage.N
+        surface = Linkage.linktype[i] in ('r',"r") ? rigid_surface_3d(Linkage,i) : soft_base_surface_3d(Linkage,i)
+        surface === nothing && continue
+        offset = first(ranges[i])-1
+        vertex_count = size(surface.vertices,2)
+        offset+vertex_count <= size(snapshot.points,2) || throw(DimensionMismatch("missing rigid snapshot vertices"))
+        push!(surfaces,(;vertices=copy(snapshot.points[:,offset+1:offset+vertex_count]),faces=surface.faces))
+    end
+    for i in 1:Linkage.N
+        surface = soft_tip_surface_3d(Linkage,i)
+        surface === nothing && continue
+        columns = soft_tip_point_range_3d(Linkage,i,ranges[i])
+        push!(surfaces,(;vertices=copy(snapshot.points[:,columns]),faces=surface.faces))
+    end
+    sum(length,ranges) == size(snapshot.points,2) || throw(DimensionMismatch("unexpected surface snapshot vertices"))
     return surfaces
 end
 
@@ -194,6 +220,14 @@ function _start_live_coupling_3d(snapshot, Linkage; fps, visible)
         GLMakie.surface!(body_axis, observations...; color = colors)
         observations
     end
+    rigid_surface_observables = map(_coupling_rigid_surfaces_3d(snapshot,Linkage)) do surface
+        # Independent vertices per triangle preserve the flat hull face normals.
+        indices = vec(copy(surface.faces))
+        positions = GLMakie.Observable([GLMakie.Point3f(surface.vertices[:,i]) for i in indices])
+        faces = [GeometryBasics.TriangleFace{Int}(3i-2,3i-1,3i) for i in 1:div(length(indices),3)]
+        GLMakie.mesh!(body_axis,positions,faces;color=:white,shading=true)
+        (;positions,indices)
+    end
     extent = snapshot.cell_size .* snapshot.fluid_dims
     GLMakie.xlims!(body_axis, 0, extent[1])
     GLMakie.ylims!(body_axis, 0, extent[2])
@@ -223,7 +257,7 @@ function _start_live_coupling_3d(snapshot, Linkage; fps, visible)
         close(screen)
         rethrow()
     end
-    return (; figure, screen, title, speed, colorrange, surface_observables)
+    return (; figure, screen, title, speed, colorrange, surface_observables,rigid_surface_observables)
 end
 
 function _update_live_coupling_3d!(state, snapshot, Linkage; finished)
@@ -233,6 +267,10 @@ function _update_live_coupling_3d!(state, snapshot, Linkage; finished)
         for axis in 1:3
             observations[axis][] = coordinates[axis]
         end
+    end
+    rigid_surfaces = _coupling_rigid_surfaces_3d(snapshot,Linkage)
+    for (observations,surface) in zip(state.rigid_surface_observables,rigid_surfaces)
+        observations.positions[] = [GLMakie.Point3f(surface.vertices[:,i]) for i in observations.indices]
     end
     values = _coupling_volume_values_3d(snapshot)
     state.speed[] = values
@@ -260,6 +298,7 @@ function live_plot_3d!(
     isfinite(fps) && fps > 0 || throw(ArgumentError("fps must be finite and positive."))
     if state === nothing
         @eval import GLMakie
+        @eval import GeometryBasics
         plot = Base.invokelatest(_start_live_coupling_3d, snapshot, Linkage; fps, visible)
         interval = 1e9 / Float64(fps)
         state = (;
@@ -428,7 +467,10 @@ function save_coupling_outputs_3d(
     plot_files = (; deflection_file = nothing, video_file = nothing)
     if save_deflection_plot || save_animation
         save_deflection_plot && @eval import Plots
-        save_animation && @eval import GLMakie
+        if save_animation
+            @eval import GLMakie
+            @eval import GeometryBasics
+        end
         plot_files = Base.invokelatest(
             _save_coupling_plots_3d, snapshots, time, tip_history, Linkage, output_path;
             save_deflection_plot, save_animation, video_fps, case_title, length_unit, time_unit,

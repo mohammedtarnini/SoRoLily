@@ -6,6 +6,9 @@ end
 if !isdefined(@__MODULE__, :coupling_section_radii_3d)
     include("section_radii_3d.jl")
 end
+if !isdefined(@__MODULE__, :RigidSurface3D)
+    include("rigid_surface_3d.jl")
+end
 
 function extract_points_3d(
     Linkage,
@@ -18,15 +21,16 @@ function extract_points_3d(
     ndof = Linkage.ndof
     gdim = Linkage.gdim
     twist_dim = Linkage.twist_dim
-    soft_links = [i for i in 1:N if !(Linkage.linktype[i] == "r" || Linkage.linktype[i] == 'r')]
     T = promote_type(_numeric_type(qqd), _numeric_type(Linkage))
     Xs_plot = coupling_station_coordinates_3d(Linkage, T)
     if inner_rings !== nothing || close_ends !== nothing || !hasproperty(Linkage,:end_caps_3d)
-        inner_rings = something(inner_rings, hasproperty(Linkage,:inner_rings) ? Linkage.inner_rings : 5)
+        inner_rings = something(inner_rings, hasproperty(Linkage,:inner_rings) ? Linkage.inner_rings :
+            (hasproperty(Linkage,:soft_base_surfaces) || hasproperty(Linkage,:soft_tip_surfaces) ? 0 : 5))
         close_ends = something(close_ends, hasproperty(Linkage,:inner_rings) && inner_rings>0)
     end
-    rings = Dict(i => surface_rings_3d(Linkage,i,Xs_plot;inner_rings,close_ends) for i in soft_links)
-    points = zeros(T,3,sum(ring.points for link_rings in values(rings) for ring in link_rings;init=0))
+    rings = [surface_rings_3d(Linkage,i,Xs_plot;inner_rings,close_ends) for i in 1:N]
+    point_ranges = surface_point_ranges_3d(Linkage,rings)
+    points = zeros(T,3,sum(length,point_ranges))
     q = @view qqd[1:ndof]
     g_ini = zeros(T, gdim * N, gdim)
     gi = zeros(T, gdim * N, gdim)
@@ -63,11 +67,26 @@ function extract_points_3d(
         g_here = g_here * (dof_here > 0 ? exp_lie(Phi_joint * q_joint + xi_star_joint) : Matrix{T}(I, gdim, gdim))
 
         link_type = Linkage.linktype[i]
-        if !(link_type == "r" || link_type == 'r')
+        if link_type in ('r', "r")
+            # Explicit surface vertices live in the same inertia frame as Ms.
+            g_here = g_here * gi[block_rows(i, gdim), :]
+            surface = rigid_surface_3d(Linkage, i)
+            if surface !== nothing
+                points[:, point_ranges[i]] .= g_here[1:3,1:3] * surface.vertices .+ g_here[1:3,4]
+            end
+            g_here = g_here * gf[block_rows(i, gdim), :]
+        else
             soft_dofs_here = dof_indices(Linkage.soft_dofs, i)
             q_here = @view q[soft_dofs_here]
             g_here = g_here * gi[block_rows(i, gdim), :]
 
+            ipt = first(point_ranges[i])
+            cap = soft_base_surface_3d(Linkage, i)
+            if cap !== nothing
+                count = size(cap.vertices,2)
+                points[:,ipt:ipt+count-1] .= g_here[1:3,1:3]*cap.vertices .+ g_here[1:3,4]
+                ipt += count
+            end
             link_rings = rings[i]
             for (k,ring) in enumerate(link_rings)
                 if k>1 && link_rings[k-1].x != ring.x
@@ -77,6 +96,12 @@ function extract_points_3d(
                     g_here = g_here * gstep
                 end
                 append_ring!(g_here,i,ring)
+            end
+            tip_cap = soft_tip_surface_3d(Linkage,i)
+            if tip_cap !== nothing
+                count = size(tip_cap.vertices,2)
+                points[:,ipt:ipt+count-1] .= g_here[1:3,1:3]*tip_cap.vertices .+ g_here[1:3,4]
+                ipt += count
             end
             g_here = g_here * gf[block_rows(i, gdim), :]
         end
