@@ -36,9 +36,9 @@ construction can run from a script without opening a window.
 
 ## Build a body from named links and joints
 
-Define each link's section and material, plus a strain basis for soft links, then describe how
-the links connect. This follows the named parent/child joint convention used
-in SoRoSim++. The example builds a planar fork with one hinged branch.
+Define each link's section and material, plus a strain basis for soft links.
+Connect links with joints that name their parent and child. The example
+builds a planar fork with one hinged branch.
 
 ```julia
 include("src/body_builder/build_body.jl")
@@ -173,10 +173,7 @@ area weights and force/moment projection use these same positions. Cap and
 lateral rings can have different counts. Rebuild caches and area weights
 after any body geometry or sampling change.
 
-Directional coupling uses surface tangents for rectangle face normals,
-including taper and blended corner normals. Cap normals follow the local
-endpoint tangent, outward from the link. Existing 3D cases can continue to use
-`inner_rings` for symmetric caps.
+Existing 3D cases can continue to use `inner_rings` for symmetric caps.
 
 ## Differentiable construction
 

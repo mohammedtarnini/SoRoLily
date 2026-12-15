@@ -91,7 +91,6 @@ include("../../src/geometry/extract_points_2d.jl")
 include("../../src/geometry/extract_points_3d.jl")
 include("../../src/coupling/linkage_kinematics_3d.jl")
 include("../../src/coupling/coupling_area_weights_3d.jl")
-include("../../src/coupling/ring_directions_3d.jl")
 include("../../src/coupling/ring_velocities_2d.jl")
 include("../../src/coupling/ring_wrenches_body.jl")
 include("../../src/coupling/linkage_kinematics_2d.jl")
@@ -148,9 +147,6 @@ end
     @test size(cache.points) == (3,2*8*9+2*7+4*11)
     @test cache.points ≈ SolverChecks.extract_points_3d(model,state)
     @test hcat(BodyBuilder.preview_marker_points(model)...) ≈ cache.points
-    directions = SolverChecks.build_ring_directions_3d(cache)
-    @test directions[:,1] ≈ [-1,0,0]
-    @test directions[:,end] ≈ [1,0,0]
     weights = SolverChecks.coupling_area_weights_3d(model,cache.points;normalize=false)
     @test sum(diag(weights)) ≈ 2*(.04+.02)*.4+2*.04*.02
     @test all(>(0),diag(weights))
@@ -212,12 +208,6 @@ end
         end
         weights=SolverChecks.coupling_area_weights_3d(b,cache.points;normalize=false)
         @test sum(diag(weights))≈2*(.04+.02)*.2
-        directions=SolverChecks.build_ring_directions_3d(cache)
-        @test all(j->norm(directions[:,j])≈1,axes(directions,2))
-        if nr==9
-            # Second marker is at the midpoint of the top (z-positive) face.
-            @test directions[:,2]≈[0,0,1]
-        end
         x=zeros(2*b.ndof);x[b.ndof+1:end].=range(.01,.02;length=b.ndof)
         SolverChecks.update_coupling_kinematics_3d!(cache,b,x)
         velocity=copy(cache.body_velocities)
