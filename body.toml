@@ -1,143 +1,299 @@
-name = "New body"
-gravity = false
-surface_stations = 20
-design_variables = []
-dimension = 3
+# Editable representation of cases/3D/Three-branch_Flagella/body.jl.
+# The hull shoulder is sampled by the rear canister's tip disk; part of that
+# disk sits inside the front canister. The case runner uses an annular mesh there.
+# Curved hooks use prescribed rest curvature and have no strain coordinates.
+name = "Three-branch Flagella"
 schema_version = 1
-motions = []
-ring_points = 30
+dimension = 3
+gravity = false
+gravity_direction = "negative_z"
+surface_stations = 121
+ring_points = 17
+design_variables = []
+
+# Revolute shaft, 60 rpm around its local x axis.
+[[motions]]
+coordinate = 2
+rate = 6.283185307179586
 
 [[links]]
-length = 1.2
-name = "Link1"
-joint = "free"
-orders = [1, 2, 2, 0, 0, 0]
-quadrature = 5
+name = "Rear canister"
 parent = 0
+joint = "prismatic"
+kind = "rigid"
+length = 0.25
+orders = [-1, -1, -1, -1, -1, -1]
 rest_strain = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
-attachment = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
-
-    [links.material]
-    poisson_ratio = 0.45
-    shear_factor = 1.0
-    density = 1000.0
-    viscosity = 0.0
-    youngs_modulus = 1.0e6
-
-    [links.section]
-    shape = "circle"
-    a1 = 0.4
-    b0 = 0.4
-    a0 = 0.4
-    b1 = 0.4
-[[links]]
-length = 1.0
-name = "Link 2"
-joint = "fixed"
-orders = [1, 2, 2, 0, 0, 0]
 quadrature = 8
+
+[links.section]
+shape = "circle"
+a0 = 0.075
+a1 = 0.075
+
+[links.material]
+density = 1000.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 0.0
+
+[links.base_cap]
+enabled = true
+rings = 2
+points = 17
+
+[links.tip_cap]
+enabled = true
+rings = 2
+points = 17
+
+[[links]]
+name = "Front canister"
 parent = 1
+joint = "fixed"
+kind = "rigid"
+length = 0.15
+orders = [-1, -1, -1, -1, -1, -1]
 rest_strain = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
-
-    [links.material]
-    poisson_ratio = 0.45
-    shear_factor = 1.0
-    density = 1000.0
-    viscosity = 0.0
-    youngs_modulus = 1.0e6
-
-    [links.section]
-    shape = "circle"
-    a1 = 0.25
-    b0 = 0.01
-    a0 = 0.25
-    b1 = 0.01
-[[links]]
-length = 0.01
-name = "Link 3"
-joint = "revolute"
-orders = [1, 2, 2, 0, 0, 0]
 quadrature = 8
+
+[links.section]
+shape = "circle"
+a0 = 0.04
+a1 = 0.04
+
+[links.material]
+density = 1000.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 0.0
+
+[links.base_cap]
+enabled = false
+rings = 2
+points = 17
+
+[links.tip_cap]
+enabled = true
+rings = 2
+points = 17
+
+[[links]]
+name = "Motor shaft"
 parent = 2
+joint = "revolute"
+kind = "rigid"
+length = 0.025
+orders = [-1, -1, -1, -1, -1, -1]
 rest_strain = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
-
-    [links.material]
-    poisson_ratio = 0.45
-    shear_factor = 1.0
-    density = 1000.0
-    viscosity = 0.0
-    youngs_modulus = 1.0e6
-
-    [links.section]
-    shape = "circle"
-    a1 = 0.01
-    b0 = 0.01
-    a0 = 0.01
-    b1 = 0.01
-[[links]]
-length = 0.2
-name = "Link 4"
-joint = "fixed"
-orders = [1, 2, 2, 0, 0, 0]
 quadrature = 8
+
+[links.section]
+shape = "circle"
+a0 = 0.005
+a1 = 0.005
+
+[links.material]
+density = 7000.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 0.0
+
+[links.base_cap]
+enabled = true
+rings = 2
+points = 17
+
+[links.tip_cap]
+enabled = true
+rings = 2
+points = 17
+
+[[links]]
+name = "Hook 1"
 parent = 3
-rest_strain = [0.0, 4.0, 0.0, 1.0, 0.0, 0.0]
-
-    [links.material]
-    poisson_ratio = 0.45
-    shear_factor = 1.0
-    density = 1000.0
-    viscosity = 0.0
-    youngs_modulus = 1.0e6
-
-    [links.section]
-    shape = "circle"
-    a1 = 0.05
-    b0 = 0.1
-    a0 = 0.05
-    b1 = 0.1
-[[links]]
-length = 2.0
-name = "Link 5"
 joint = "fixed"
-orders = [1, 2, 2, 0, 0, 0]
+kind = "soft"
+length = 0.05
+orders = [-1, -1, -1, -1, -1, -1]
+rest_strain = [0.0, 14.7655, 0.0, 1.0, 0.0, 0.0]
 quadrature = 8
-parent = 4
-rest_strain = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
-
-    [links.material]
-    poisson_ratio = 0.45
-    shear_factor = 1.0
-    density = 1000.0
-    viscosity = 0.0
-    youngs_modulus = 1.0e6
-
-    [links.section]
-    shape = "circle"
-    a1 = 0.01
-    b0 = 0.01
-    a0 = 0.05
-    b1 = 0.01
-[[links]]
-length = 0.2
-name = "Link 6"
-joint = "fixed"
-orders = [1, 2, 2, 0, 0, 0]
-quadrature = 8
-parent = 3
-rest_strain = [0.0, 0.0, 4.0, 1.0, 0.0, 0.0]
 attachment = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
 
-    [links.material]
-    poisson_ratio = 0.45
-    shear_factor = 1.0
-    density = 1000.0
-    viscosity = 0.0
-    youngs_modulus = 1.0e6
+[links.section]
+shape = "circle"
+a0 = 0.0125
+a1 = 0.0125
 
-    [links.section]
-    shape = "circle"
-    a1 = 0.01
-    b0 = 0.01
-    a0 = 0.01
-    b1 = 0.01
+[links.material]
+density = 1000.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 0.0
+
+[links.base_cap]
+enabled = true
+rings = 2
+points = 17
+
+[links.tip_cap]
+enabled = true
+rings = 2
+points = 17
+
+[[links]]
+name = "Filament 1"
+parent = 4
+joint = "fixed"
+kind = "soft"
+length = 0.7
+orders = [4, 4, 4, -1, -1, -1]
+rest_strain = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+quadrature = 7
+
+[links.section]
+shape = "circle"
+a0 = 0.0125
+a1 = 0.00565
+
+[links.material]
+density = 1120.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 10000.0
+
+[links.base_cap]
+enabled = true
+rings = 2
+points = 17
+
+[links.tip_cap]
+enabled = true
+rings = 2
+points = 17
+
+[[links]]
+name = "Hook 2"
+parent = 3
+joint = "fixed"
+kind = "soft"
+length = 0.05
+orders = [-1, -1, -1, -1, -1, -1]
+rest_strain = [0.0, 14.7655, 0.0, 1.0, 0.0, 0.0]
+quadrature = 8
+attachment = [[1.0, 0.0, 0.0, 0.0], [0.0, -0.5, -0.8660254037844386, 0.0], [0.0, 0.8660254037844386, -0.5, 0.0], [0.0, 0.0, 0.0, 1.0]]
+
+[links.section]
+shape = "circle"
+a0 = 0.0125
+a1 = 0.0125
+
+[links.material]
+density = 1000.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 0.0
+
+[links.base_cap]
+enabled = true
+rings = 2
+points = 17
+
+[links.tip_cap]
+enabled = true
+rings = 2
+points = 17
+
+[[links]]
+name = "Filament 2"
+parent = 6
+joint = "fixed"
+kind = "soft"
+length = 0.7
+orders = [4, 4, 4, -1, -1, -1]
+rest_strain = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+quadrature = 7
+
+[links.section]
+shape = "circle"
+a0 = 0.0125
+a1 = 0.00565
+
+[links.material]
+density = 1120.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 10000.0
+
+[links.base_cap]
+enabled = true
+rings = 2
+points = 17
+
+[links.tip_cap]
+enabled = true
+rings = 2
+points = 17
+
+[[links]]
+name = "Hook 3"
+parent = 3
+joint = "fixed"
+kind = "soft"
+length = 0.05
+orders = [-1, -1, -1, -1, -1, -1]
+rest_strain = [0.0, 14.7655, 0.0, 1.0, 0.0, 0.0]
+quadrature = 8
+attachment = [[1.0, 0.0, 0.0, 0.0], [0.0, -0.5, 0.8660254037844386, 0.0], [0.0, -0.8660254037844386, -0.5, 0.0], [0.0, 0.0, 0.0, 1.0]]
+
+[links.section]
+shape = "circle"
+a0 = 0.0125
+a1 = 0.0125
+
+[links.material]
+density = 1000.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 0.0
+
+[links.base_cap]
+enabled = true
+rings = 2
+points = 17
+
+[links.tip_cap]
+enabled = true
+rings = 2
+points = 17
+
+[[links]]
+name = "Filament 3"
+parent = 8
+joint = "fixed"
+kind = "soft"
+length = 0.7
+orders = [4, 4, 4, -1, -1, -1]
+rest_strain = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+quadrature = 7
+
+[links.section]
+shape = "circle"
+a0 = 0.0125
+a1 = 0.00565
+
+[links.material]
+density = 1120.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 10000.0
+
+[links.base_cap]
+enabled = true
+rings = 2
+points = 17
+
+[links.tip_cap]
+enabled = true
+rings = 2
+points = 17

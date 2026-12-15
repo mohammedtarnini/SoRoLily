@@ -205,31 +205,16 @@ function spread_trident_gpu!(acceleration,forces,state;fluid_density)
     return acceleration
 end
 
-# Reusable surface topology. Computes the same area quadrature and vertex
-# normals as the shared reference helpers, without per-face vector allocations.
+# Reusable surface topology for area quadrature without per-face vector allocations.
 function build_trident_surface_metrics(kinematics)
     quads=NTuple{4,Int}[]
     triangles=NTuple{3,Int}[]
-    seams=NTuple{2,Int}[]
-    centers=NTuple{3,Int}[]
     nr,nl=kinematics.n_r,kinematics.n_l
     for i in kinematics.soft_links
         offset=kinematics.link_point_offsets[i]
         for k in 1:nl-1,j in 1:nr-1
             a=offset+(k-1)*nr+j
             push!(quads,(a,a+1,a+nr+1,a+nr))
-        end
-        for k in 1:nl
-            first=offset+(k-1)*nr+1
-            last=offset+k*nr
-            push!(seams,(first,last))
-            if k==1 || k==nl
-                for ip in first:last
-                    if iszero(norm(@view kinematics.local_offsets[:,ip]))
-                        push!(centers,(ip,(i-1)*nl+k,k==1 ? -1 : 1))
-                    end
-                end
-            end
         end
     end
     for i in kinematics.rigid_links
@@ -238,58 +223,32 @@ function build_trident_surface_metrics(kinematics)
             push!(triangles,Tuple(Int.(face .+ offset)))
         end
     end
-    return (;quads,triangles,seams,centers,
-        normals=zeros(size(kinematics.points)),weights=zeros(size(kinematics.points,2)))
+    return (;quads,triangles,weights=zeros(size(kinematics.points,2)))
 end
 
-@inline function _trident_triangle_normal(points,a,b,c)
+@inline function _trident_twice_triangle_area(points,a,b,c)
     @inbounds begin
         ux=points[1,b]-points[1,a]; uy=points[2,b]-points[2,a]; uz=points[3,b]-points[3,a]
         vx=points[1,c]-points[1,a]; vy=points[2,c]-points[2,a]; vz=points[3,c]-points[3,a]
     end
-    return (uy*vz-uz*vy,uz*vx-ux*vz,ux*vy-uy*vx)
-end
-
-@inline function _trident_add_normal!(normals,normal,vertices)
-    @inbounds for ip in vertices,axis in 1:3
-        normals[axis,ip]+=normal[axis]
-    end
+    return sqrt((uy*vz-uz*vy)^2+(uz*vx-ux*vz)^2+(ux*vy-uy*vx)^2)
 end
 
 function update_trident_surface_metrics!(metrics,kinematics)
     points=kinematics.points
-    normals,weights=metrics.normals,metrics.weights
-    fill!(normals,0); fill!(weights,0)
+    weights=metrics.weights
+    fill!(weights,0)
     @inbounds for (a,b,c,d) in metrics.quads
-        n1=_trident_triangle_normal(points,a,b,c)
-        n2=_trident_triangle_normal(points,a,c,d)
-        _trident_add_normal!(normals,n1,(a,b,c))
-        _trident_add_normal!(normals,n2,(a,c,d))
-        contribution=(sqrt(sum(abs2,n1))+sqrt(sum(abs2,n2)))/8
+        contribution=(_trident_twice_triangle_area(points,a,b,c)+
+            _trident_twice_triangle_area(points,a,c,d))/8
         for ip in (a,b,c,d)
             weights[ip]+=contribution
         end
     end
     @inbounds for (a,b,c) in metrics.triangles
-        n=_trident_triangle_normal(points,a,b,c)
-        _trident_add_normal!(normals,n,(a,b,c))
-        contribution=sqrt(sum(abs2,n))/6
+        contribution=_trident_twice_triangle_area(points,a,b,c)/6
         for ip in (a,b,c)
             weights[ip]+=contribution
-        end
-    end
-    @inbounds for (first,last) in metrics.seams,axis in 1:3
-        shared=normals[axis,first]+normals[axis,last]
-        normals[axis,first]=shared; normals[axis,last]=shared
-    end
-    @inbounds for (ip,ring,sign) in metrics.centers,axis in 1:3
-        normals[axis,ip]=sign*kinematics.transforms[ring][axis,1]
-    end
-    @inbounds for ip in axes(points,2)
-        magnitude=sqrt(normals[1,ip]^2+normals[2,ip]^2+normals[3,ip]^2)
-        isfinite(magnitude) && magnitude>0 || throw(ArgumentError("Invalid surface normal at marker $ip"))
-        for axis in 1:3
-            normals[axis,ip]/=magnitude
         end
     end
     return metrics

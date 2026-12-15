@@ -1,5 +1,4 @@
-# Two-way GVS/WaterLily coupling in still fluid, with outward directional
-# velocity sampling and matching weights for force spreading.
+# Two-way GVS/WaterLily coupling in still fluid using staggered Peskin transfer.
 # Including this file defines the case without starting a simulation.
 # Use a fresh Julia process when switching between the cleaned and original cases.
 # Prepare the thread pool before importing solver packages.
@@ -18,8 +17,7 @@ include("sensor_output.jl")
 include("../../../src/solid/state_history_csv.jl")
 include("../../../src/coupling/linkage_kinematics_3d.jl")
 include("../../../src/coupling/coupling_area_weights_3d.jl")
-include("../../../src/coupling/ring_directions_3d.jl")
-include("../../../src/coupling/directional_peskin_transfer_3d.jl")
+include("../../../src/coupling/staggered_peskin_transfer_3d.jl")
 include("../../../src/coupling/partitioned_solvers.jl")
 include("../../../src/fluid/interior_cfl.jl")
 include("../../../src/visualization/coupling_outputs_3d.jl")
@@ -100,7 +98,6 @@ function two_way_coupling(;
     cfl = 0.5,
     fluid_T = Float32,
     stencil_width = 4,
-    directional_transition_width = 0.5, # outward smooth ramp in grid units; 0 is a hard cutoff
     # Execution backend and live visualization.
     using_gpu = true,
     parallel_solving = default_parallel_solving,
@@ -156,7 +153,6 @@ function two_way_coupling(;
     kinematics = build_linkage_kinematics_3d(Linkage)
     update_coupling_kinematics_3d!(kinematics, Linkage, integrator.u)
     points, body_velocities = kinematics.points, kinematics.body_velocities
-    directions = build_ring_directions_3d(kinematics)
     # Check the initial geometry's entire revolution about the supplied -z axis.
     sweep_radius = maximum(hypot.(points[1, :], points[2, :])) / cell_size
     for axis in 1:2
@@ -186,9 +182,8 @@ function two_way_coupling(;
     u_cpu = Array(sim.flow.u)
     coupling_acceleration = zeros(fluid_T, size(sim.flow.f))
     coupling_acceleration_gpu = similar(sim.flow.f) # CPU array when using_gpu=false
-    stencil_state = build_directional_peskin_cache_3d(points, directions;
-        cell_size, fluid_dims, body_offset, stencil_width,
-        transition_width = directional_transition_width, time = 0.0)
+    stencil_state = build_staggered_peskin_cache_3d(points;
+        cell_size, fluid_dims, body_offset, stencil_width, time = 0.0)
     point_velocities = interpolate_waterlily_staggered_velocity_to_points_3d(
         u_cpu, stencil_state, cell_size,
     )
@@ -258,9 +253,6 @@ function two_way_coupling(;
         " m^2/s;")
     println("Grid=", fluid_dims, ", h=", cell_size, " m, box=", domain_extent,
         " m; diameter/cell range=", (min_diameter / cell_size, max_diameter / cell_size))
-    min_diameter < 4cell_size && @warn "The tapered tip has fewer than four cells across its diameter. This is a startup mesh; establish grid convergence before quantitative comparison."
-    println("Directional coupling: radial outward half-space; transition width=",
-        directional_transition_width, " grid units; matching interpolation/spreading weights.")
     println("SI traction gains: alpha=", alpha, " beta=", beta)
     println("Starting ", length(time)-1, " coupling steps: tf=", tf, " s, dt=", dt,
         " s, CUDA=", using_gpu, ", parallel solvers=", parallel_solving)
@@ -285,8 +277,7 @@ function two_way_coupling(;
                 error("Solid solve failed at t=$(integrator.t) s; requested $target s.")
             all(isfinite, u_cpu) || error("Nonfinite fluid velocity at t=$target s; check dt and traction gains.")
             # Refresh geometry and stencils, then loads for the next interval.
-            update_ring_directions_3d!(directions, kinematics)
-            update_directional_peskin_cache_3d!(stencil_state, points, directions; time = target)
+            update_staggered_peskin_cache_3d!(stencil_state, points; time = target)
             # Integrate the previous slip over this interval before replacing it.
             integrated_velocity_difference .+= dt_step .* velocity_difference
             point_velocities .= interpolate_waterlily_staggered_velocity_to_points_3d(
@@ -365,7 +356,7 @@ function two_way_coupling(;
         box_length, cell_size, fluid_dims, domain_extent, body_offset, min_diameter, max_diameter,
         sim, fluid_time = fluid_time[], integrator, kinematics, points, point_velocities, body_velocities,
         velocity_difference, integrated_velocity_difference, area_weights, coupling_force,
-        F_gen = kinematics.F_gen, stencil_state, directions, directional_transition_width,
+        F_gen = kinematics.F_gen, stencil_state,
         coupling_acceleration, coupling_acceleration_gpu,
         video_snapshots, output_files, output_files...)
 end

@@ -85,12 +85,6 @@ threads (`--threads=2`). All main two-way runners accept this option.
 
 ## Body builder (development)
 
-On the `fully_differentiable` branch, create and preview soft-link bodies with:
-
-```sh
-julia --project=. src/body_builder/build_body.jl
-```
-
 See [the body builder guide](src/body_builder/README.md) for supported geometry,
 materials, coordinate actuation, save/load and design-variable configuration.
 The shared builder is also callable without the GUI. Existing cases retain
