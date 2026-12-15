@@ -20,8 +20,8 @@ end
 
 Markers sample the lateral surfaces in link, axial-station, angular order,
 including the repeated 0/2pi seam used by `extract_points_3d(...; inner_rings=0)`.
-With `Linkage.inner_rings > 0`, each soft link also has concentric end-cap
-rings and a collapsed center ring at each end. All geometry and body
+Caps may have different ring and point counts at each end of each link.
+All geometry and body
 Jacobians use the same fourth-order Magnus integration as the solid dynamics.
 Optional `soft_base_surfaces[i]` disks precede that soft link's ring markers
 and use the root frame, including its prescribed joint rotation.
@@ -42,6 +42,9 @@ struct LinkageCouplingKinematics3D{L}
     joint_dofs::Vector{Vector{Int}}
     soft_dofs::Vector{Vector{Int}}
     link_point_offsets::Vector{Int}
+    link_rings::Vector{UnitRange{Int}}
+    lateral_rings::Vector{UnitRange{Int}}
+    marker_ranges::Vector{UnitRange{Int}}
     g_ini::Vector{Matrix{Float64}}
     gi::Vector{Matrix{Float64}}
     gf::Vector{Matrix{Float64}}
@@ -92,60 +95,55 @@ function build_linkage_kinematics_3d(Linkage)
     joint_dofs = [collect(Int, dof_indices(Linkage.joint_dofs, i)) for i in 1:N]
     soft_dofs = [collect(Int, dof_indices(Linkage.soft_dofs, i)) for i in 1:N]
     station_grid = coupling_station_coordinates_3d(Linkage)
-    inner_rings = hasproperty(Linkage, :inner_rings) ? Linkage.inner_rings : 0
-    inner_rings >= 0 || throw(ArgumentError("inner_rings must be nonnegative."))
-    radius_fractions = ones(n_l)
-    if inner_rings > 0
-        # Zero-length axial intervals share the endpoint transform/Jacobian.
-        # Center rings close the disk while retaining rectangular ring storage.
-        cap_fractions = collect(0:inner_rings) ./ (inner_rings + 1)
-        station_grid = vcat(zeros(inner_rings + 1), station_grid, ones(inner_rings + 1))
-        radius_fractions = vcat(cap_fractions, radius_fractions, reverse(cap_fractions))
-        n_l = length(station_grid)
-    end
-    angles = collect(range(0.0, 2pi; length=n_r))
-    point_ranges = surface_point_ranges_3d(Linkage; inner_rings, close_ends=inner_rings>0)
-    npoints = sum(length, point_ranges)
-    local_offsets = zeros(3, npoints)
-    link_point_offsets = zeros(Int, N)
-    frame_point_ranges = fill(1:0, N*n_l)
-    for i in soft_links
-        cap_count = soft_base_marker_count_3d(Linkage, i)
-        link_point_offsets[i] = first(point_ranges[i]) - 1 + cap_count
-        if cap_count > 0
-            inner_rings == 0 || throw(ArgumentError("soft base disks cannot be combined with inner_rings caps"))
-            local_offsets[:, first(point_ranges[i]):link_point_offsets[i]] .= soft_base_surface_3d(Linkage, i).vertices
+    rings = [surface_rings_3d(Linkage,i,station_grid) for i in 1:N]
+    point_ranges = surface_point_ranges_3d(Linkage,rings)
+    npoints = sum(length,point_ranges)
+    nrings = sum(length,rings)
+    local_offsets = zeros(3,npoints)
+    link_point_offsets = zeros(Int,N)
+    link_rings = UnitRange{Int}[]
+    lateral_rings = UnitRange{Int}[]
+    marker_ranges = UnitRange{Int}[]
+    frame_point_ranges = fill(1:0,nrings)
+    for i in 1:N
+        first_ring = length(marker_ranges)+1
+        last_ring = first_ring+length(rings[i])-1
+        push!(link_rings,first_ring:last_ring)
+        first_lateral = first_ring+findfirst(ring -> ring.fraction==1,rings[i])-1
+        push!(lateral_rings,first_lateral:first_lateral+n_l-1)
+        first_marker = first(point_ranges[i])
+        if i in soft_links
+            base = soft_base_surface_3d(Linkage,i)
+            tip = soft_tip_surface_3d(Linkage,i)
+            first_side_marker = first_marker+soft_base_marker_count_3d(Linkage,i)
+            link_point_offsets[i] = first_side_marker-1
+            ranges = surface_marker_ranges_3d(rings[i],first_side_marker)
+            append!(marker_ranges,ranges)
+            frame_point_ranges[first_ring:last_ring] .= ranges
+            for (ring,markers) in zip(rings[i],ranges), (j,ip) in enumerate(markers)
+                local_offsets[2,ip],local_offsets[3,ip] = surface_ring_offset_3d(Linkage,i,ring,j)
+            end
+            if base !== nothing
+                local_offsets[:,first_marker:first_side_marker-1] .= base.vertices
+                frame_point_ranges[first_ring] = first_marker:last(first(ranges))
+            end
+            if tip !== nothing
+                local_offsets[:,soft_tip_point_range_3d(Linkage,i,point_ranges[i])] .= tip.vertices
+                frame_point_ranges[last_ring] = first(last(ranges)):last(point_ranges[i])
+            end
+        else
+            append!(marker_ranges,fill(1:0,length(rings[i])))
+            if i in rigid_links
+                link_point_offsets[i] = first_marker-1
+                local_offsets[:,point_ranges[i]] .= rigid_surface_3d(Linkage,i).vertices
+                frame_point_ranges[first_ring] = point_ranges[i]
+            end
         end
-        for k in 1:n_l, j in 1:n_r
-            ip = link_point_offsets[i] + (k - 1) * n_r + j
-            radius_y, radius_z = coupling_section_radii_3d(Linkage, i, station_grid[k])
-            local_offsets[2, ip] = radius_fractions[k] * radius_y * cos(angles[j])
-            local_offsets[3, ip] = radius_fractions[k] * radius_z * sin(angles[j])
-        end
-        for k in 1:n_l
-            first_point = link_point_offsets[i] + (k-1)*n_r + 1
-            frame_point_ranges[(i-1)*n_l+k] = first_point:first_point+n_r-1
-        end
-        # The supplemental disk moves with the soft link's root, including its motor.
-        frame_point_ranges[(i-1)*n_l+1] = first(point_ranges[i]):link_point_offsets[i]+n_r
-        tip_surface = soft_tip_surface_3d(Linkage,i)
-        if tip_surface !== nothing
-            inner_rings == 0 || throw(ArgumentError("soft tip disks cannot be combined with inner_rings caps"))
-            tip_range = soft_tip_point_range_3d(Linkage,i,point_ranges[i])
-            local_offsets[:,tip_range] .= tip_surface.vertices
-            last_ring = link_point_offsets[i]+(n_l-1)*n_r+1
-            frame_point_ranges[i*n_l] = last_ring:last(point_ranges[i])
-        end
-    end
-    for i in rigid_links
-        link_point_offsets[i] = first(point_ranges[i])-1
-        local_offsets[:,point_ranges[i]] .= rigid_surface_3d(Linkage,i).vertices
-        frame_point_ranges[(i-1)*n_l+1] = point_ranges[i]
     end
 
     intervals = [CouplingInterval3D[] for _ in 1:N]
-    for i in soft_links, k in 1:(n_l - 1)
-        X0, X1 = station_grid[k], station_grid[k + 1]
+    for i in soft_links, k in 1:(length(rings[i]) - 1)
+        X0, X1 = rings[i][k].x, rings[i][k + 1].x
         H = (X1 - X0) * Float64(Linkage.ld[i])
         X_Z1 = X0 + (1/2 - sqrt(3)/6) * (X1 - X0)
         X_Z2 = X0 + (1/2 + sqrt(3)/6) * (X1 - X0)
@@ -161,19 +159,20 @@ function build_linkage_kinematics_3d(Linkage)
     gi = [Matrix{Float64}(Linkage.gi[i]) for i in 1:N]
     gf = [Matrix{Float64}(Linkage.gf[i]) for i in 1:N]
     cache = LinkageCouplingKinematics3D(
-        Linkage, ndof, n_l, n_r, soft_links, rigid_links, point_ranges, frame_point_ranges, joint_dofs, soft_dofs,
-        link_point_offsets, g_ini, gi, gf,
+        Linkage, ndof, isempty(soft_links) ? n_l : length(rings[first(soft_links)]), n_r,
+        soft_links, rigid_links, point_ranges, frame_point_ranges, joint_dofs, soft_dofs,
+        link_point_offsets, link_rings, lateral_rings, marker_ranges, g_ini, gi, gf,
         [Matrix{Float64}(Adjoint_lie(ginv_lie(g))) for g in g_ini],
         [Matrix{Float64}(Adjoint_lie(ginv_lie(g))) for g in gi],
         [Matrix{Float64}(Adjoint_lie(ginv_lie(g))) for g in gf],
         [isempty(joint_dofs[i]) ? zeros(6, 0) : Matrix{Float64}(Linkage.Phi_joint[i]) for i in 1:N],
         [Vector{Float64}(Linkage.xi_star_joint[i]) for i in 1:N],
         intervals, local_offsets, zeros(ndof), zeros(ndof),
-        [zeros(4, 4) for _ in 1:(N*n_l)],
-        [zeros(6, ndof) for _ in 1:(N*n_l)],
+        [zeros(4, 4) for _ in 1:nrings],
+        [zeros(6, ndof) for _ in 1:nrings],
         [zeros(4, 4) for _ in 1:N], [zeros(6, ndof) for _ in 1:N],
-        zeros(6), zeros(6, ndof), zeros(3, N*n_l),
-        zeros(3, npoints), zeros(3, npoints), zeros(6, N*n_l), zeros(ndof),
+        zeros(6), zeros(6, ndof), zeros(3, nrings),
+        zeros(3, npoints), zeros(3, npoints), zeros(6, nrings), zeros(ndof),
     )
     return update_coupling_kinematics_3d!(cache, Linkage, zeros(2ndof))
 end
@@ -191,7 +190,7 @@ function _coupling_interval_kinematics_3d(interval::CouplingInterval3D, q)
 end
 
 function _store_coupling_ring_3d!(cache, i, k, g_here, J_here)
-    ring_id = (i - 1) * cache.n_l + k
+    ring_id = cache.link_rings[i][k]
     copyto!(cache.transforms[ring_id], g_here)
     copyto!(cache.jacobians[ring_id], J_here)
     cache.ring_centers[:, ring_id] .= @view g_here[1:3, 4]
@@ -245,7 +244,7 @@ function update_coupling_kinematics_3d!(cache::LinkageCouplingKinematics3D, Link
         if Linkage.linktype[i] in ('r', "r")
             g_here = g_here * cache.gi[i]
             J_here = cache.Ad_gi_inv[i] * J_here
-            for k in 1:cache.n_l
+            for k in eachindex(cache.link_rings[i])
                 _store_coupling_ring_3d!(cache, i, k, g_here, J_here)
             end
             g_here = g_here * cache.gf[i]
@@ -256,7 +255,7 @@ function update_coupling_kinematics_3d!(cache::LinkageCouplingKinematics3D, Link
             _store_coupling_ring_3d!(cache, i, 1, g_here, J_here)
             soft_dofs = cache.soft_dofs[i]
             q_soft = @view cache.q[soft_dofs]
-            for k in 2:cache.n_l
+            for k in 2:length(cache.link_rings[i])
                 gstep, S_local = _coupling_interval_kinematics_3d(cache.intervals[i][k - 1], q_soft)
                 fill!(cache.S_here, 0.0)
                 cache.S_here[:, soft_dofs] .= S_local

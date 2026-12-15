@@ -1,5 +1,8 @@
 # Snapshots and output for the 3D penalty-coupling runner. Including this file
 # does not load a plotting backend or open a window.
+if !isdefined(@__MODULE__, :surface_rings_3d)
+    include("../geometry/section_radii_3d.jl")
+end
 if !isdefined(@__MODULE__, :RigidSurface3D)
     include("../geometry/rigid_surface_3d.jl")
 end
@@ -116,26 +119,47 @@ function capture_coupling_snapshot_3d(
 end
 
 function _coupling_surface_matrices_3d(snapshot, Linkage)
-    n_r, n_l = Linkage.n_r, Linkage.n_l
-    inner_rings = hasproperty(Linkage, :inner_rings) ? Linkage.inner_rings : 0
-    n_l += inner_rings > 0 ? 2 * (inner_rings + 1) : 0
-    ranges = surface_point_ranges_3d(Linkage; inner_rings, close_ends=inner_rings>0)
-    size(snapshot.points) == (3, sum(length,ranges)) ||
-        throw(DimensionMismatch("snapshot points do not match the linkage's soft and rigid surfaces."))
-    soft_links = filter(i -> Linkage.linktype[i] in ('s', "s"), 1:Linkage.N)
-    return map(soft_links) do link
-        start = first(ranges[link]) + soft_base_marker_count_3d(Linkage,link)
-        columns = start:start+n_r*n_l-1
-        # The first and last angular samples coincide, closing each surface.
-        ntuple(axis -> reshape(copy(snapshot.points[axis, columns]), n_r, n_l), 3)
+    points = snapshot.points
+    soft_links = [i for i in 1:Linkage.N if !(Linkage.linktype[i] in ('r',"r"))]
+    stations = coupling_station_coordinates_3d(Linkage)
+    layouts = [surface_rings_3d(Linkage,i,stations) for i in 1:Linkage.N]
+    point_ranges = surface_point_ranges_3d(Linkage,layouts)
+    count = sum(length,point_ranges)
+    size(points) == (3,count) ||
+        throw(DimensionMismatch("snapshot points do not match the linkage's soft-link rings."))
+    surfaces = NTuple{3,Matrix{float(eltype(points))}}[]
+    for i in soft_links
+        first_marker = first(point_ranges[i])+soft_base_marker_count_3d(Linkage,i)
+        ranges = surface_marker_ranges_3d(layouts[i],first_marker)
+        start = 1
+        for k in eachindex(ranges)
+            same_count = k<length(ranges) && length(ranges[k])==length(ranges[k+1])
+            same_count && continue
+            if k>start
+                columns=first(ranges[start]):last(ranges[k])
+                push!(surfaces,ntuple(axis -> reshape(points[axis,columns],length(ranges[k]),k-start+1),3))
+            end
+            if k<length(ranges)
+                faces=surface_ring_triangles_3d(Linkage,i,ranges[k],ranges[k+1])
+                patch=ntuple(_ -> fill(float(eltype(points))(NaN),2,3*length(faces)),3)
+                # A repeated vertex forms a triangle in each 2×2 surface cell.
+                # NaN columns keep distinct cells from joining.
+                for (j,(a,b,c)) in enumerate(faces), axis in 1:3
+                    patch[axis][:,3j-2] .= (points[axis,a],points[axis,b])
+                    patch[axis][:,3j-1] .= points[axis,c]
+                end
+                push!(surfaces,patch)
+            end
+            start=k+1
+        end
     end
+    return surfaces
 end
 
 """Explicit rigid meshes and supplemental soft-base disks in a snapshot."""
 function _coupling_rigid_surfaces_3d(snapshot,Linkage)
     (hasproperty(Linkage,:rigid_surfaces) || hasproperty(Linkage,:soft_base_surfaces) || hasproperty(Linkage,:soft_tip_surfaces)) || return NamedTuple[]
-    inner = hasproperty(Linkage,:inner_rings) ? Linkage.inner_rings : 0
-    ranges = surface_point_ranges_3d(Linkage; inner_rings=inner, close_ends=inner>0)
+    ranges = surface_point_ranges_3d(Linkage)
     surfaces = NamedTuple[]
     for i in 1:Linkage.N
         surface = Linkage.linktype[i] in ('r',"r") ? rigid_surface_3d(Linkage,i) : soft_base_surface_3d(Linkage,i)

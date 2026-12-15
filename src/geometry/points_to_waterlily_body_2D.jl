@@ -1,6 +1,9 @@
 using LinearAlgebra
 using StaticArrays
 using ParametricBodies
+if !isdefined(@__MODULE__, :station_samples_2d)
+    include("surface_sampling_2d.jl")
+end
 
 function _signed_polygon_area(points)
     area = zero(eltype(points))
@@ -14,13 +17,21 @@ function _signed_polygon_area(points)
     return area / 2
 end
 
-function points_to_boundary_loop_2d(points)
+function points_to_boundary_loop_2d(points; linkage=nothing)
 
     point_count = size(points, 2)
     T = eltype(points)
-    side_top = points[:, 2:2:point_count]
-    side_bottom = points[:, (point_count - 1):-2:1]
-    boundary = hcat(side_top, side_bottom)
+    if linkage === nothing
+        boundary = hcat(points[:,2:2:point_count],points[:,(point_count-1):-2:1])
+    else
+        links = [i for i in 1:linkage.N if !(linkage.linktype[i] in ('r',"r"))]
+        length(links)==1 && linkage.n_r==2 && linkage.n_l>=2 ||
+            throw(ArgumentError("A NURBS boundary requires one sampled link with two lateral points per station."))
+        i = only(links)
+        point_count==surface_point_count_2d(linkage,i) ||
+            throw(DimensionMismatch("Point count does not match the linkage's 2D surface sampling."))
+        boundary = points[:,closed_boundary_indices_2d(boundary_marker_indices_2d(linkage,i,1))]
+    end
 
     if _signed_polygon_area(boundary) < zero(T)
         boundary = boundary[:, reverse(axes(boundary, 2))]
@@ -36,8 +47,9 @@ function points_to_nurbs_2d(
     degree::Integer = 1,
     interpolate::Bool = false,
     max_control_points::Union{Nothing,Integer} = nothing,
+    linkage=nothing,
 )
-    boundary = points_to_boundary_loop_2d(points)
+    boundary = points_to_boundary_loop_2d(points;linkage)
 
     if !isnothing(max_control_points)
         max_control_points >= 3 ||
@@ -75,12 +87,14 @@ function points_to_dynamic_nurbs_body_2d(
     boundary::Bool = true,
     thk = 0f0,
     max_control_points::Union{Nothing,Integer} = nothing,
+    linkage=nothing,
 )
     curve = points_to_nurbs_2d(
         points;
         degree,
         interpolate,
         max_control_points,
+        linkage,
     )
     body = DynamicNurbsBody(curve; boundary, thk)
     return body

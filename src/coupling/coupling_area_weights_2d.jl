@@ -1,4 +1,7 @@
 using LinearAlgebra
+if !isdefined(@__MODULE__, :station_samples_2d)
+    include("../geometry/surface_sampling_2d.jl")
+end
 
 """
     coupling_area_weights_2d(Linkage, points; normalize=true)
@@ -8,6 +11,8 @@ Return boundary quadrature weights for the 2D coupling points. If
 legacy behavior of forming one closed contour. When the field is present, set
 entry `i` to `true` for a closed soft link or to `false` when link `i` is
 represented by separate lower and upper surfaces with no points on its ends.
+Configured cap edges contribute their own length. Two enabled caps form a
+closed contour.
 
 Closed links use cyclic trapezoidal weights. On each surface of an open link,
 the end nodes inherit their nearest spacing and all nodal weights are rescaled
@@ -26,8 +31,7 @@ function coupling_area_weights_2d(Linkage, points; normalize::Bool = true)
         i for i in 1:Linkage.N
         if !(Linkage.linktype[i] == "r" || Linkage.linktype[i] == 'r')
     ]
-    points_per_link = n_l * n_r
-    expected_points = length(soft_links) * points_per_link
+    expected_points = sum(i -> surface_point_count_2d(Linkage,i),soft_links;init=0)
 
     n_r == 2 || throw(ArgumentError(
         "coupling_area_weights_2d currently requires two surface points " *
@@ -74,35 +78,26 @@ function coupling_area_weights_2d(Linkage, points; normalize::Bool = true)
         end
     end
 
-    if !has_explicit_topology
+    if !has_explicit_topology && !any(i -> any(end_cap_flags_2d(Linkage,i)),soft_links)
         # Preserve the original interpretation for existing models.
         add_closed_weights!(vcat(
             collect(2:2:expected_points),
             collect((expected_points - 1):-2:1),
         ))
+        soft_links = Int[]
     end
 
-    for (soft_position, link_index) in enumerate(soft_links)
-        has_explicit_topology || continue
-        first_index = (soft_position - 1) * points_per_link + 1
-        last_index = soft_position * points_per_link
+    first_index = 1
+    for link_index in soft_links
+        n_l >= 2 || throw(ArgumentError("Each coupling surface requires at least two stations."))
+        paths = boundary_marker_indices_2d(Linkage,link_index,first_index)
+        first_index += surface_point_count_2d(Linkage,link_index)
+        base,tip = end_cap_flags_2d(Linkage,link_index)
 
-        if boundary_closed[link_index]
-            add_closed_weights!(vcat(
-                collect((first_index + 1):n_r:last_index),
-                collect((last_index - 1):-n_r:first_index),
-            ))
+        if (base && tip) || (!base && !tip && has_explicit_topology && boundary_closed[link_index])
+            add_closed_weights!(closed_boundary_indices_2d(paths))
         else
-            n_l >= 2 || throw(ArgumentError(
-                "an open coupling surface requires Linkage.n_l >= 2.",
-            ))
-
-            for radial_position in 0:1
-                surface_indices = collect(
-                    (first_index + radial_position):n_r:(
-                        last_index - (1 - radial_position)
-                    ),
-                )
+            for surface_indices in (paths.lower,paths.upper)
                 segment_lengths = [
                     norm(
                         @view(points[:, surface_indices[k + 1]]) .-
@@ -124,6 +119,14 @@ function coupling_area_weights_2d(Linkage, points; normalize::Bool = true)
                     "each open coupling surface must have a positive length.",
                 ))
                 weights[surface_indices] .= raw_weights .* (surface_length / raw_total)
+            end
+            for (enabled,edge) in ((base,paths.base_edge),(tip,paths.tip_edge))
+                enabled || continue
+                for (a,b) in zip(edge,@view(edge[2:end]))
+                    half_length = norm(@view(points[:,a]) - @view(points[:,b]))/2
+                    weights[a] += half_length
+                    weights[b] += half_length
+                end
             end
         end
     end

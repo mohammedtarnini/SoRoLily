@@ -1,4 +1,7 @@
 using LinearAlgebra
+if !isdefined(@__MODULE__, :surface_rings_3d)
+    include("section_radii_3d.jl")
+end
 
 """Closed triangulated surface, in the rigid link's inertia (`gi`) frame.
 
@@ -81,12 +84,22 @@ end
 `inner_rings` and `close_ends` must match the extraction call. Virtual rigid
 frames have no surface and consume no markers.
 """
-function surface_point_ranges_3d(body; inner_rings::Int=0, close_ends::Bool=false)
+function surface_point_ranges_3d(body; inner_rings=nothing, close_ends=nothing)
+    stations = coupling_station_coordinates_3d(body)
+    rings = [surface_rings_3d(body,i,stations;inner_rings,close_ends) for i in 1:body.N]
+    return surface_point_ranges_3d(body,rings)
+end
+
+function surface_point_ranges_3d(body,rings)
     ranges = fill(1:0, body.N)
     cursor = 1
     for i in 1:body.N
         body.linktype[i] in ('r', "r") && continue
-        count = (body.n_l + 2inner_rings + 2Int(close_ends))*body.n_r + soft_base_marker_count_3d(body, i) + soft_tip_marker_count_3d(body,i)
+        base = soft_base_marker_count_3d(body,i)
+        tip = soft_tip_marker_count_3d(body,i)
+        (base==0 || first(rings[i]).fraction==1) && (tip==0 || last(rings[i]).fraction==1) ||
+            throw(ArgumentError("Link $i has both a disk and a sampled cap at the same end"))
+        count = sum(ring -> ring.points,rings[i]) + base + tip
         ranges[i] = cursor:cursor+count-1
         cursor += count
     end

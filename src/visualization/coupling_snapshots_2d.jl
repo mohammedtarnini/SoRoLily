@@ -28,10 +28,10 @@ are in physical units. The outline uses fluid-grid coordinates and the
 existing half-cell plotting shift. Call after solver and coupling updates.
 """
 function capture_coupling_snapshot_2d(
-    u_cpu, points, physical_time, plate_offset, cell_size, velocity_scale,
+    u_cpu, points, physical_time, plate_offset, cell_size, velocity_scale; linkage=nothing,
 )
     boundary = points_to_boundary_loop_2d(
-        plate_offset .+ points ./ cell_size,
+        plate_offset .+ points ./ cell_size;linkage,
     )
     boundary .+= 0.5
     return (;

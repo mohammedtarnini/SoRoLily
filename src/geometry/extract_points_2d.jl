@@ -4,7 +4,12 @@ end
 
 using LinearAlgebra
 
-include("../../util.jl")
+if !isdefined(@__MODULE__, :soft_interval_kinematics)
+    include("../../util.jl")
+end
+if !isdefined(@__MODULE__, :station_samples_2d)
+    include("surface_sampling_2d.jl")
+end
 
 function extract_points_2d(Linkage, qqd)
 
@@ -17,7 +22,7 @@ function extract_points_2d(Linkage, qqd)
 
     soft_links = [i for i in 1:N if !(Linkage.linktype[i] == "r" || Linkage.linktype[i] == 'r')]
     points = zeros(promote_type(_numeric_type(qqd), _numeric_type(Linkage)),
-                   2, length(soft_links) * n_l * n_r)
+                   2, sum(i -> surface_point_count_2d(Linkage,i),soft_links;init=0))
 
     q = @view qqd[1:ndof]
     T = eltype(points)
@@ -55,7 +60,7 @@ function extract_points_2d(Linkage, qqd)
 
             for k in 1:n_l
                 radius = Linkage.r[i](Xs_plot[k])
-                for radial_point in radial_points
+                for radial_point in station_samples_2d(Linkage,i,k,radial_points)
                     y_local = radius * radial_point
                     points[1, ipt] = g_here[1, 2] * y_local + g_here[1, 3]
                     points[2, ipt] = g_here[2, 2] * y_local + g_here[2, 3]

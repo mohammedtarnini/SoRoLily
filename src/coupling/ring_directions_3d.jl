@@ -1,17 +1,17 @@
 """
     build_ring_directions_3d(kinematics)
 
-Return a `3 x npoints` matrix of unit directions pointing from each cached
+Return a `3 x npoints` matrix of unit outward directions from each cached
 ring center to its surface markers, in the global Cartesian frame. The
 marker ordering matches `kinematics.points`, including the repeated angular
 seam. Centers come from the linkage transforms, not the average of markers.
 
-These radial directions approximate the lateral outward normals of circular
-rods. They do not include the axial normal component caused by taper and do
-not describe generic end caps; linkages with `inner_rings > 0` are rejected.
-Supplemental flat soft-base disks use their root frame's outward axial normal.
-Mixed caches containing explicit rigid surfaces use the complete triangulated
-surface-normal implementation instead (including soft caps).
+Circular/elliptic legacy sections retain radial directions (an approximation
+for tapered or elliptic rods). Rectangles use transverse/axial mesh tangents,
+which account for face orientation and taper; corners use a blended normal.
+Cap markers use the outward endpoint tangent (negative at the base).
+Supplemental disks use their endpoint frames and mixed rigid meshes use
+triangulated surface normals.
 """
 function build_ring_directions_3d(kinematics)
     directions = Matrix{Float64}(undef, size(kinematics.points))
@@ -42,25 +42,32 @@ function update_surface_directions_3d!(directions,kinematics)
         end
     end
     for i in kinematics.soft_links
-        offset = kinematics.link_point_offsets[i]
-        nr, nl = kinematics.n_r,kinematics.n_l
-        for k in 1:nl-1, j in 1:nr-1
-            a,b = offset+(k-1)*nr+j,offset+(k-1)*nr+j+1
-            c,d = b+nr,a+nr
-            add_triangle!(a,b,c)
-            add_triangle!(a,c,d)
+        rings = kinematics.link_rings[i]
+        for ring_id in first(rings):last(rings)-1
+            left = kinematics.marker_ranges[ring_id]
+            right = kinematics.marker_ranges[ring_id+1]
+            if length(left)==length(right)
+                for j in 1:length(left)-1
+                    add_triangle!(left[j],left[j+1],right[j+1])
+                    add_triangle!(left[j],right[j+1],right[j])
+                end
+            else
+                for face in surface_ring_triangles_3d(kinematics.Linkage,i,left,right)
+                    add_triangle!(face...)
+                end
+            end
         end
-        for k in 1:nl
-            first_point,last_point = offset+(k-1)*nr+1,offset+k*nr
-            # Both seam markers represent the same geometric point.
-            shared = directions[:,first_point]+directions[:,last_point]
-            directions[:,first_point] .= shared
-            directions[:,last_point] .= shared
-            if k == 1 || k == nl
-                ring = (i-1)*nl+k
-                for ip in first_point:last_point
+        for ring_id in rings
+            markers = kinematics.marker_ranges[ring_id]
+            a,b = first(markers),last(markers)
+            shared = directions[:,a]+directions[:,b]
+            directions[:,a] .= shared
+            directions[:,b] .= shared
+            if ring_id==first(rings) || ring_id==last(rings)
+                for ip in markers
                     if iszero(norm(kinematics.local_offsets[:,ip]))
-                        directions[:,ip] .= (k == 1 ? -1 : 1) .* kinematics.transforms[ring][1:3,1]
+                        sign = ring_id==first(rings) ? -1 : 1
+                        directions[:,ip] .= sign .* kinematics.transforms[ring_id][1:3,1]
                     end
                 end
             end
@@ -109,17 +116,37 @@ function update_ring_directions_3d!(directions, kinematics)
     size(points, 1) == 3 && size(directions) == size(points) ||
         throw(DimensionMismatch("directions must be 3 x npoints matching the cached points."))
     linkage = kinematics.Linkage
-    inner_rings = hasproperty(linkage, :inner_rings) ? linkage.inner_rings : 0
-    inner_rings == 0 || throw(ArgumentError(
-        "Radial ring directions require inner_rings=0; end-cap normals are not supported.",
-    ))
-    for i in kinematics.soft_links, k in 1:kinematics.n_l
-        ring_id = (i - 1) * kinematics.n_l + k
-        for j in 1:kinematics.n_r
-            ip = kinematics.link_point_offsets[i] + (k - 1) * kinematics.n_r + j
+    for i in kinematics.soft_links, ring_id in kinematics.link_rings[i]
+        lateral = kinematics.lateral_rings[i]
+        markers = kinematics.marker_ranges[ring_id]
+        if !(ring_id in lateral)
+            sign = ring_id<first(lateral) ? -1 : 1
+            for ip in markers
+                directions[:,ip] .= sign .* @view(kinematics.transforms[ring_id][1:3,1])
+            end
+            continue
+        end
+        for (j,ip) in enumerate(markers)
             dx = points[1, ip] - centers[1, ring_id]
             dy = points[2, ip] - centers[2, ring_id]
             dz = points[3, ip] - centers[3, ring_id]
+            if coupling_section_shape_3d(linkage,i)==:rectangle
+                # Repeated seam has the same neighbors as vertex 1. Face/corner
+                # directions follow geometry instead of center-to-marker rays.
+                nr=kinematics.n_r; vertex=j==nr ? 1 : j
+                prev=vertex==1 ? nr-1 : vertex-1
+                next=vertex==nr-1 ? 1 : vertex+1
+                before=markers[prev];after=markers[next]
+                k0=max(ring_id-1,first(lateral));k1=min(ring_id+1,last(lateral))
+                axial=points[:,kinematics.marker_ranges[k1][j]]-points[:,kinematics.marker_ranges[k0][j]]
+                tangent=points[:,after]-points[:,before]
+                normal=cross(tangent,axial)
+                dot(normal,[dx,dy,dz])<0 && (normal .*= -1)
+                magnitude=norm(normal)
+                isfinite(magnitude) && magnitude>0 || throw(ArgumentError("Degenerate rectangular surface at marker $ip"))
+                directions[:,ip].=normal/magnitude
+                continue
+            end
             radius = hypot(dx, dy, dz)
             isfinite(radius) && radius > 0 || throw(ArgumentError(
                 "Marker $ip has a zero or nonfinite radius; an outward direction is undefined.",
@@ -132,7 +159,7 @@ function update_ring_directions_3d!(directions, kinematics)
     for i in kinematics.soft_links
         count = soft_base_marker_count_3d(linkage,i)
         count == 0 && continue
-        root = kinematics.transforms[(i-1)*kinematics.n_l+1]
+        root = kinematics.transforms[first(kinematics.link_rings[i])]
         for ip in first(kinematics.point_ranges[i]):kinematics.link_point_offsets[i]
             directions[1,ip] = -root[1,1]
             directions[2,ip] = -root[2,1]
@@ -141,7 +168,7 @@ function update_ring_directions_3d!(directions, kinematics)
     end
     for i in kinematics.soft_links
         soft_tip_marker_count_3d(linkage,i)==0 && continue
-        tip = kinematics.transforms[i*kinematics.n_l]
+        tip = kinematics.transforms[last(kinematics.link_rings[i])]
         for ip in soft_tip_point_range_3d(linkage,i,kinematics.point_ranges[i])
             directions[1,ip] = tip[1,1]
             directions[2,ip] = tip[2,1]

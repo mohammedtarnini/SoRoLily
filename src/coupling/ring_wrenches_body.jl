@@ -5,6 +5,12 @@ end
 using LinearAlgebra
 
 include("../../util.jl")
+if !isdefined(@__MODULE__, :station_samples_2d)
+    include("../geometry/surface_sampling_2d.jl")
+end
+if !isdefined(@__MODULE__, :coupling_section_offset_3d)
+    include("../geometry/section_radii_3d.jl")
+end
 
 function ring_wrenches_body(Linkage, qqd, point_forces)
     ndof = Linkage.ndof
@@ -31,8 +37,10 @@ function ring_wrenches_body(Linkage, qqd, point_forces)
         throw(ArgumentError("ring_wrenches_body expects an SE(2) or SE(3) linkage."))
     end
 
+    gdim==4 && has_end_caps_3d(Linkage) && throw(ArgumentError("Use the 3D kinematics cache for capped-body wrenches"))
     soft_links = [i for i in 1:N if !(Linkage.linktype[i] == "r" || Linkage.linktype[i] == 'r')]
-    expected_points = length(soft_links) * n_l * n_r
+    expected_points = gdim==3 ? sum(i -> surface_point_count_2d(Linkage,i),soft_links;init=0) :
+        length(soft_links)*n_l*n_r
     size(point_forces, 2) == expected_points || throw(ArgumentError(
         "point_forces has $(size(point_forces, 2)) points, expected $expected_points.",
     ))
@@ -43,8 +51,7 @@ function ring_wrenches_body(Linkage, qqd, point_forces)
         eltype(point_forces),
     )
     q = T.(collect(@view qqd[1:ndof]))
-    ring_Xs = gdim == 3 ? coupling_station_coordinates_2d(Linkage, T) :
-        collect(range(zero(T), one(T), length = n_l))
+    ring_Xs = gdim==4 ? coupling_station_coordinates_3d(Linkage,T) : coupling_station_coordinates_2d(Linkage,T)
     cross_section_samples = gdim == 3 ?
                             collect(range(-one(T), one(T), length = n_r)) :
                             collect(range(zero(T), 2 * T(pi), length = n_r))
@@ -84,9 +91,10 @@ function ring_wrenches_body(Linkage, qqd, point_forces)
             for k in 1:n_l
                 ring_id = (i - 1) * n_l + k
                 R = @view g_here[1:spatial_dim, 1:spatial_dim]
-                radius = T(Linkage.r[i](ring_Xs[k]))
+                radius = gdim==3 ? T(Linkage.r[i](ring_Xs[k])) : zero(T)
 
-                for sample in cross_section_samples
+                samples = gdim==3 ? station_samples_2d(Linkage,i,k,cross_section_samples) : cross_section_samples
+                for (j,sample) in enumerate(samples)
                     f_global = T.(point_forces[:, ipt])
                     f_body = R' * f_global
 
@@ -95,8 +103,7 @@ function ring_wrenches_body(Linkage, qqd, point_forces)
                         wrenches_body[1, ring_id] += -y_local * f_body[1]
                         wrenches_body[2:3, ring_id] .+= f_body
                     else
-                        y_local = radius * cos(sample)
-                        z_local = radius * sin(sample)
+                        y_local,z_local = coupling_section_offset_3d(Linkage,i,ring_Xs[k],j,n_r)
                         wrenches_body[1, ring_id] += y_local * f_body[3] - z_local * f_body[2]
                         wrenches_body[2, ring_id] += z_local * f_body[1]
                         wrenches_body[3, ring_id] += -y_local * f_body[1]
