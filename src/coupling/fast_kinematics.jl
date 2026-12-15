@@ -1,6 +1,9 @@
 using LinearAlgebra
 
 include("../../util.jl")
+if !isdefined(@__MODULE__, :station_samples_2d)
+    include("../geometry/surface_sampling_2d.jl")
+end
 
 """
     build_coupling_kinematics_cache_2d(Linkage)
@@ -27,6 +30,8 @@ function build_coupling_kinematics_cache_2d(Linkage)
         throw(ArgumentError("all degrees of freedom must belong to the soft link."))
     Linkage.n_r == 2 && Linkage.n_l >= 2 ||
         throw(ArgumentError("coupling kinematics requires two surface points per station."))
+    surface_point_count_2d(Linkage,1)==2*Linkage.n_l ||
+        throw(ArgumentError("Use build_linkage_kinematics_2d for extra end-cap markers."))
     Linkage.Z_order == 4 ||
         throw(ArgumentError("coupling kinematics requires fourth-order Magnus integration."))
 

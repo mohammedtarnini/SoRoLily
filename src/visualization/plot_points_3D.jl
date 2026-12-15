@@ -3,6 +3,9 @@ using Plots
 
 include("../math/LieAlgebra_se3.jl")
 include("../../util.jl")
+if !isdefined(@__MODULE__, :coupling_section_offset_3d)
+    include("../geometry/section_radii_3d.jl")
+end
 
 function plotqt(Linkage, t, qqd_history;
                 video_name = "Dynamics",
@@ -23,8 +26,6 @@ function plotqt(Linkage, t, qqd_history;
 
     N = Linkage.N
     ndof = Linkage.ndof
-    n_r = Linkage.n_r
-    n_l = Linkage.n_l
 
     g_ini = Linkage.g_ini
     iLpre = Linkage.iLpre
@@ -35,10 +36,9 @@ function plotqt(Linkage, t, qqd_history;
     tmax = maximum(t)
     frame_times = collect(0.0:1.0 / frame_rate:tmax)
 
-    theta = range(0, 2 * pi, length = n_r)
-    cos_theta = cos.(theta)
-    sin_theta = sin.(theta)
-    Xs_plot = collect(range(0.0, 1.0, length = n_l))
+    Xs_plot = coupling_station_coordinates_3d(Linkage)
+    rings = [hasproperty(Linkage,:end_caps_3d) ? surface_rings_3d(Linkage,i,Xs_plot) :
+        surface_rings_3d(Linkage,i,Xs_plot;inner_rings=0) for i in 1:N]
 
     anim = @animate for tt in frame_times
         qqdtt = interp1(t, qqd_history, tt)
@@ -102,19 +102,18 @@ function plotqt(Linkage, t, qqd_history;
 
                 g_here = g_here * gi
 
-                npts = n_l * n_r
+                link_rings = rings[i]
+                npts = sum(ring -> ring.points,link_rings)
                 Xpts = Vector{Float64}(undef, npts)
                 Ypts = Vector{Float64}(undef, npts)
                 Zpts = Vector{Float64}(undef, npts)
                 ipt = 1
 
-                for k in 1:n_l
-                    x_now = Xs_plot[k]
-                    radius = Float64(Linkage.r[i](x_now))
+                for (k,ring) in enumerate(link_rings)
+                    x_now = ring.x
 
-                    for j in 1:n_r
-                        y_local = radius * cos_theta[j]
-                        z_local = radius * sin_theta[j]
+                    for j in 1:ring.points
+                        y_local,z_local = surface_ring_offset_3d(Linkage,i,ring,j)
 
                         Xpts[ipt] = g_here[1,2] * y_local + g_here[1,3] * z_local + g_here[1,4]
                         Ypts[ipt] = g_here[2,2] * y_local + g_here[2,3] * z_local + g_here[2,4]
@@ -122,9 +121,10 @@ function plotqt(Linkage, t, qqd_history;
                         ipt += 1
                     end
 
-                    if k < n_l
-                        x_mid = 0.5 * (Xs_plot[k] + Xs_plot[k + 1])
-                        h = (Xs_plot[k + 1] - Xs_plot[k]) * ld
+                    if k < length(link_rings) && x_now != link_rings[k+1].x
+                        x_next = link_rings[k+1].x
+                        x_mid = 0.5 * (x_now + x_next)
+                        h = (x_next - x_now) * ld
 
                         Xnodes = Linkage.Xs[i]
                         n_nodes = length(Xnodes)

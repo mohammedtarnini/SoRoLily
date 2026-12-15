@@ -1,6 +1,8 @@
 using LinearAlgebra
 
-include("../../util.jl")
+if !isdefined(@__MODULE__, :soft_interval_kinematics)
+    include("../../util.jl")
+end
 if !isdefined(@__MODULE__, :coupling_section_radii_3d)
     include("section_radii_3d.jl")
 end
@@ -8,29 +10,24 @@ end
 function extract_points_3d(
     Linkage,
     qqd;
-    inner_rings::Integer = hasproperty(Linkage, :inner_rings) ? Linkage.inner_rings : 5,
-    close_ends::Bool = hasproperty(Linkage, :inner_rings) && inner_rings > 0,
+    inner_rings::Union{Nothing,Integer} = nothing,
+    close_ends::Union{Nothing,Bool} = nothing,
 )
 
     N = Linkage.N
     ndof = Linkage.ndof
     gdim = Linkage.gdim
     twist_dim = Linkage.twist_dim
-    n_r = Linkage.n_r
-    n_l = Linkage.n_l
-
     soft_links = [i for i in 1:N if !(Linkage.linktype[i] == "r" || Linkage.linktype[i] == 'r')]
-    inner_rings >= 0 || throw(ArgumentError("inner_rings must be nonnegative."))
-    rings_per_link = 2*inner_rings + n_l + 2Int(close_ends)
-    points = zeros(promote_type(_numeric_type(qqd), _numeric_type(Linkage)),
-                   3, length(soft_links) * rings_per_link * n_r)
-
-    q = @view qqd[1:ndof]
-    T = eltype(points)
-    theta = collect(range(zero(T), 2 * pi * one(T), length = n_r))
-    cos_theta = cos.(theta)
-    sin_theta = sin.(theta)
+    T = promote_type(_numeric_type(qqd), _numeric_type(Linkage))
     Xs_plot = coupling_station_coordinates_3d(Linkage, T)
+    if inner_rings !== nothing || close_ends !== nothing || !hasproperty(Linkage,:end_caps_3d)
+        inner_rings = something(inner_rings, hasproperty(Linkage,:inner_rings) ? Linkage.inner_rings : 5)
+        close_ends = something(close_ends, hasproperty(Linkage,:inner_rings) && inner_rings>0)
+    end
+    rings = Dict(i => surface_rings_3d(Linkage,i,Xs_plot;inner_rings,close_ends) for i in soft_links)
+    points = zeros(T,3,sum(ring.points for link_rings in values(rings) for ring in link_rings;init=0))
+    q = @view qqd[1:ndof]
     g_ini = zeros(T, gdim * N, gdim)
     gi = zeros(T, gdim * N, gdim)
     gf = zeros(T, gdim * N, gdim)
@@ -43,10 +40,9 @@ function extract_points_3d(
     g_tip = zeros(T, gdim * N, gdim)
     ipt = 1
 
-    function append_ring!(g_ring, radius_y, radius_z=radius_y)
-        for j in 1:n_r
-            y_local = radius_y * cos_theta[j]
-            z_local = radius_z * sin_theta[j]
+    function append_ring!(g_ring, i, ring)
+        for j in 1:ring.points
+            y_local,z_local = surface_ring_offset_3d(Linkage,i,ring,j)
             points[1, ipt] = g_ring[1, 2] * y_local + g_ring[1, 3] * z_local + g_ring[1, 4]
             points[2, ipt] = g_ring[2, 2] * y_local + g_ring[2, 3] * z_local + g_ring[2, 4]
             points[3, ipt] = g_ring[3, 2] * y_local + g_ring[3, 3] * z_local + g_ring[3, 4]
@@ -72,31 +68,16 @@ function extract_points_3d(
             q_here = @view q[soft_dofs_here]
             g_here = g_here * gi[block_rows(i, gdim), :]
 
-            base_y, base_z = coupling_section_radii_3d(Linkage, i, zero(T))
-            close_ends && append_ring!(g_here, zero(T))
-            for ring in 1:inner_rings
-                radius_fraction = (one(T)) * ring / (inner_rings + 1)
-                append_ring!(g_here, radius_fraction * base_y, radius_fraction * base_z)
-            end
-
-            for k in 1:n_l
-                append_ring!(g_here, coupling_section_radii_3d(Linkage, i, Xs_plot[k])...)
-
-                if k < n_l
+            link_rings = rings[i]
+            for (k,ring) in enumerate(link_rings)
+                if k>1 && link_rings[k-1].x != ring.x
                     gstep, _ = soft_interval_kinematics(
-                        Linkage, i, Xs_plot[k], Xs_plot[k + 1], q_here, T,
+                        Linkage, i, link_rings[k-1].x, ring.x, q_here, T,
                     )
                     g_here = g_here * gstep
                 end
+                append_ring!(g_here,i,ring)
             end
-
-            tip_y, tip_z = coupling_section_radii_3d(Linkage, i, one(T))
-            for ring in inner_rings:-1:1
-                radius_fraction = (one(T)) * ring / (inner_rings + 1)
-                append_ring!(g_here, radius_fraction * tip_y, radius_fraction * tip_z)
-            end
-
-            close_ends && append_ring!(g_here, zero(T))
             g_here = g_here * gf[block_rows(i, gdim), :]
         end
 

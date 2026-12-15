@@ -1,5 +1,8 @@
 # Snapshots and output for the 3D penalty-coupling runner. Including this file
 # does not load a plotting backend or open a window.
+if !isdefined(@__MODULE__, :surface_rings_3d)
+    include("../geometry/section_radii_3d.jl")
+end
 
 """
     capture_coupling_snapshot_3d(u_cpu, points, time, body_offset,
@@ -113,17 +116,41 @@ function capture_coupling_snapshot_3d(
 end
 
 function _coupling_surface_matrices_3d(snapshot, Linkage)
-    soft_count = count(i -> Linkage.linktype[i] in ('s', "s"), 1:Linkage.N)
-    n_r, n_l = Linkage.n_r, Linkage.n_l
-    inner_rings = hasproperty(Linkage, :inner_rings) ? Linkage.inner_rings : 0
-    n_l += inner_rings > 0 ? 2 * (inner_rings + 1) : 0
-    size(snapshot.points) == (3, soft_count * n_r * n_l) ||
+    points = snapshot.points
+    soft_links = [i for i in 1:Linkage.N if !(Linkage.linktype[i] in ('r',"r"))]
+    stations = coupling_station_coordinates_3d(Linkage)
+    layouts = [surface_rings_3d(Linkage,i,stations) for i in soft_links]
+    count = sum(ring.points for rings in layouts for ring in rings;init=0)
+    size(points) == (3,count) ||
         throw(DimensionMismatch("snapshot points do not match the linkage's soft-link rings."))
-    return map(1:soft_count) do link
-        columns = ((link - 1) * n_r * n_l + 1):(link * n_r * n_l)
-        # The first and last angular samples coincide, closing each surface.
-        ntuple(axis -> reshape(copy(snapshot.points[axis, columns]), n_r, n_l), 3)
+    surfaces = NTuple{3,Matrix{float(eltype(points))}}[]
+    first_marker = 1
+    for (i,rings) in zip(soft_links,layouts)
+        ranges = surface_marker_ranges_3d(rings,first_marker)
+        first_marker = last(last(ranges))+1
+        start = 1
+        for k in eachindex(ranges)
+            same_count = k<length(ranges) && length(ranges[k])==length(ranges[k+1])
+            same_count && continue
+            if k>start
+                columns=first(ranges[start]):last(ranges[k])
+                push!(surfaces,ntuple(axis -> reshape(points[axis,columns],length(ranges[k]),k-start+1),3))
+            end
+            if k<length(ranges)
+                faces=surface_ring_triangles_3d(Linkage,i,ranges[k],ranges[k+1])
+                patch=ntuple(_ -> fill(float(eltype(points))(NaN),2,3*length(faces)),3)
+                # A repeated vertex forms a triangle in each 2×2 surface cell.
+                # NaN columns keep distinct cells from joining.
+                for (j,(a,b,c)) in enumerate(faces), axis in 1:3
+                    patch[axis][:,3j-2] .= (points[axis,a],points[axis,b])
+                    patch[axis][:,3j-1] .= points[axis,c]
+                end
+                push!(surfaces,patch)
+            end
+            start=k+1
+        end
     end
+    return surfaces
 end
 
 function _coupling_title_3d(snapshot, finished)

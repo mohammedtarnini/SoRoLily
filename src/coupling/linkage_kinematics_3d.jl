@@ -17,8 +17,8 @@ end
 
 Markers sample the lateral surfaces in link, axial-station, angular order,
 including the repeated 0/2pi seam used by `extract_points_3d(...; inner_rings=0)`.
-With `Linkage.inner_rings > 0`, each soft link also has concentric end-cap
-rings and a collapsed center ring at each end. All geometry and body
+Caps may have different ring and point counts at each end of each link.
+All geometry and body
 Jacobians use the same fourth-order Magnus integration as the solid dynamics.
 The solid state must already contain any prescribed joint positions/velocities.
 """
@@ -31,6 +31,9 @@ struct LinkageCouplingKinematics3D{L}
     joint_dofs::Vector{Vector{Int}}
     soft_dofs::Vector{Vector{Int}}
     link_point_offsets::Vector{Int}
+    link_rings::Vector{UnitRange{Int}}
+    lateral_rings::Vector{UnitRange{Int}}
+    marker_ranges::Vector{UnitRange{Int}}
     g_ini::Vector{Matrix{Float64}}
     gi::Vector{Matrix{Float64}}
     gf::Vector{Matrix{Float64}}
@@ -79,34 +82,36 @@ function build_linkage_kinematics_3d(Linkage)
     joint_dofs = [collect(Int, dof_indices(Linkage.joint_dofs, i)) for i in 1:N]
     soft_dofs = [collect(Int, dof_indices(Linkage.soft_dofs, i)) for i in 1:N]
     station_grid = coupling_station_coordinates_3d(Linkage)
-    inner_rings = hasproperty(Linkage, :inner_rings) ? Linkage.inner_rings : 0
-    inner_rings >= 0 || throw(ArgumentError("inner_rings must be nonnegative."))
-    radius_fractions = ones(n_l)
-    if inner_rings > 0
-        # Zero-length axial intervals share the endpoint transform/Jacobian.
-        # Center rings close the disk while retaining rectangular ring storage.
-        cap_fractions = collect(0:inner_rings) ./ (inner_rings + 1)
-        station_grid = vcat(zeros(inner_rings + 1), station_grid, ones(inner_rings + 1))
-        radius_fractions = vcat(cap_fractions, radius_fractions, reverse(cap_fractions))
-        n_l = length(station_grid)
-    end
-    angles = collect(range(0.0, 2pi; length=n_r))
-    npoints = length(soft_links) * n_l * n_r
+    rings = [surface_rings_3d(Linkage,i,station_grid) for i in 1:N]
+    npoints = sum(ring.points for i in soft_links for ring in rings[i])
+    nrings = sum(length,rings)
     local_offsets = zeros(3, npoints)
     link_point_offsets = zeros(Int, N)
-    for (soft_index, i) in enumerate(soft_links)
-        link_point_offsets[i] = (soft_index - 1) * n_l * n_r
-        for k in 1:n_l, j in 1:n_r
-            ip = link_point_offsets[i] + (k - 1) * n_r + j
-            radius_y, radius_z = coupling_section_radii_3d(Linkage, i, station_grid[k])
-            local_offsets[2, ip] = radius_fractions[k] * radius_y * cos(angles[j])
-            local_offsets[3, ip] = radius_fractions[k] * radius_z * sin(angles[j])
+    link_rings = UnitRange{Int}[]
+    lateral_rings = UnitRange{Int}[]
+    marker_ranges = UnitRange{Int}[]
+    next_marker = 1
+    for i in 1:N
+        first_ring = length(marker_ranges)+1
+        push!(link_rings,first_ring:(first_ring+length(rings[i])-1))
+        first_lateral = first_ring + findfirst(ring -> ring.fraction==1,rings[i])-1
+        push!(lateral_rings,first_lateral:(first_lateral+n_l-1))
+        link_point_offsets[i] = next_marker-1
+        if i in soft_links
+            ranges = surface_marker_ranges_3d(rings[i],next_marker)
+            append!(marker_ranges,ranges)
+            for (ring,markers) in zip(rings[i],ranges), (j,ip) in enumerate(markers)
+                local_offsets[2,ip],local_offsets[3,ip] = surface_ring_offset_3d(Linkage,i,ring,j)
+            end
+            next_marker = last(last(ranges))+1
+        else
+            append!(marker_ranges,fill(1:0,length(rings[i])))
         end
     end
 
     intervals = [CouplingInterval3D[] for _ in 1:N]
-    for i in soft_links, k in 1:(n_l - 1)
-        X0, X1 = station_grid[k], station_grid[k + 1]
+    for i in soft_links, k in 1:(length(rings[i]) - 1)
+        X0, X1 = rings[i][k].x, rings[i][k + 1].x
         H = (X1 - X0) * Float64(Linkage.ld[i])
         X_Z1 = X0 + (1/2 - sqrt(3)/6) * (X1 - X0)
         X_Z2 = X0 + (1/2 + sqrt(3)/6) * (X1 - X0)
@@ -122,19 +127,19 @@ function build_linkage_kinematics_3d(Linkage)
     gi = [Matrix{Float64}(Linkage.gi[i]) for i in 1:N]
     gf = [Matrix{Float64}(Linkage.gf[i]) for i in 1:N]
     cache = LinkageCouplingKinematics3D(
-        Linkage, ndof, n_l, n_r, soft_links, joint_dofs, soft_dofs,
-        link_point_offsets, g_ini, gi, gf,
+        Linkage, ndof, length(rings[first(soft_links)]), n_r, soft_links, joint_dofs, soft_dofs,
+        link_point_offsets, link_rings, lateral_rings, marker_ranges, g_ini, gi, gf,
         [Matrix{Float64}(Adjoint_lie(ginv_lie(g))) for g in g_ini],
         [Matrix{Float64}(Adjoint_lie(ginv_lie(g))) for g in gi],
         [Matrix{Float64}(Adjoint_lie(ginv_lie(g))) for g in gf],
         [isempty(joint_dofs[i]) ? zeros(6, 0) : Matrix{Float64}(Linkage.Phi_joint[i]) for i in 1:N],
         [Vector{Float64}(Linkage.xi_star_joint[i]) for i in 1:N],
         intervals, local_offsets, zeros(ndof), zeros(ndof),
-        [zeros(4, 4) for _ in 1:(N*n_l)],
-        [zeros(6, ndof) for _ in 1:(N*n_l)],
+        [zeros(4, 4) for _ in 1:nrings],
+        [zeros(6, ndof) for _ in 1:nrings],
         [zeros(4, 4) for _ in 1:N], [zeros(6, ndof) for _ in 1:N],
-        zeros(6), zeros(6, ndof), zeros(3, N*n_l),
-        zeros(3, npoints), zeros(3, npoints), zeros(6, N*n_l), zeros(ndof),
+        zeros(6), zeros(6, ndof), zeros(3, nrings),
+        zeros(3, npoints), zeros(3, npoints), zeros(6, nrings), zeros(ndof),
     )
     return update_coupling_kinematics_3d!(cache, Linkage, zeros(2ndof))
 end
@@ -152,15 +157,14 @@ function _coupling_interval_kinematics_3d(interval::CouplingInterval3D, q)
 end
 
 function _store_coupling_ring_3d!(cache, i, k, g_here, J_here, soft::Bool)
-    ring_id = (i - 1) * cache.n_l + k
+    ring_id = cache.link_rings[i][k]
     copyto!(cache.transforms[ring_id], g_here)
     copyto!(cache.jacobians[ring_id], J_here)
     cache.ring_centers[:, ring_id] .= @view g_here[1:3, 4]
     soft || return nothing
     mul!(cache.ring_twist, J_here, cache.qd)
     wx, wy, wz, vx, vy, vz = cache.ring_twist
-    for j in 1:cache.n_r
-        ip = cache.link_point_offsets[i] + (k - 1) * cache.n_r + j
+    for ip in cache.marker_ranges[ring_id]
         y, z = cache.local_offsets[2, ip], cache.local_offsets[3, ip]
         # Marker velocity includes the rotation of its off-axis radius.
         ux, uy, uz = vx + wy*z - wz*y, vy - wx*z, vz + wx*y
@@ -205,7 +209,7 @@ function update_coupling_kinematics_3d!(cache::LinkageCouplingKinematics3D, Link
         J_here = Adjoint_lie(ginv_lie(gstep)) * (J_here + cache.S_here)
 
         if Linkage.linktype[i] in ('r', "r")
-            for k in 1:cache.n_l
+            for k in eachindex(cache.link_rings[i])
                 _store_coupling_ring_3d!(cache, i, k, g_here, J_here, false)
             end
         else
@@ -214,7 +218,7 @@ function update_coupling_kinematics_3d!(cache::LinkageCouplingKinematics3D, Link
             _store_coupling_ring_3d!(cache, i, 1, g_here, J_here, true)
             soft_dofs = cache.soft_dofs[i]
             q_soft = @view cache.q[soft_dofs]
-            for k in 2:cache.n_l
+            for k in 2:length(cache.link_rings[i])
                 gstep, S_local = _coupling_interval_kinematics_3d(cache.intervals[i][k - 1], q_soft)
                 fill!(cache.S_here, 0.0)
                 cache.S_here[:, soft_dofs] .= S_local
@@ -244,11 +248,9 @@ function update_coupling_loads_3d!(cache::LinkageCouplingKinematics3D, point_for
     wrenches = cache.coupling_wrenches_body
     fill!(wrenches, 0.0)
     fill!(cache.F_gen, 0.0)
-    for i in cache.soft_links, k in 1:cache.n_l
-        ring_id = (i - 1) * cache.n_l + k
+    for i in cache.soft_links, ring_id in cache.link_rings[i]
         R = cache.transforms[ring_id]
-        for j in 1:cache.n_r
-            ip = cache.link_point_offsets[i] + (k - 1) * cache.n_r + j
+        for ip in cache.marker_ranges[ring_id]
             fx, fy, fz = point_forces[1, ip], point_forces[2, ip], point_forces[3, ip]
             bx = R[1,1]*fx + R[2,1]*fy + R[3,1]*fz
             by = R[1,2]*fx + R[2,2]*fy + R[3,2]*fz

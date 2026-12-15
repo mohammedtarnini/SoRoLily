@@ -3,6 +3,9 @@ using Plots
 
 include("../math/LieAlgebra_se2.jl")
 include("../../util.jl")
+if !isdefined(@__MODULE__, :station_samples_2d)
+    include("../geometry/surface_sampling_2d.jl")
+end
 
 function plotqt(Linkage, t, qqd_history;
                 video_name = "Dynamics_2D",
@@ -95,7 +98,7 @@ function plotqt(Linkage, t, qqd_history;
 
                 g_here = g_here * gi
 
-                npts = n_l * n_r
+                npts = surface_point_count_2d(Linkage,i)
                 Xpts = Vector{Float64}(undef, npts)
                 Ypts = Vector{Float64}(undef, npts)
                 ipt = 1
@@ -104,7 +107,7 @@ function plotqt(Linkage, t, qqd_history;
                     x_now = Xs_plot[k]
                     radius = Float64(Linkage.r[i](x_now))
 
-                    for radial_point in radial_points
+                    for radial_point in station_samples_2d(Linkage,i,k,radial_points)
                         y_local = radius * radial_point
 
                         Xpts[ipt] = g_here[1, 2] * y_local + g_here[1, 3]

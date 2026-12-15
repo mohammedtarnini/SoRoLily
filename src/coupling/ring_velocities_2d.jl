@@ -1,6 +1,12 @@
 using LinearAlgebra
 
 include("../../util.jl")
+if !isdefined(@__MODULE__, :station_samples_2d)
+    include("../geometry/surface_sampling_2d.jl")
+end
+if !isdefined(@__MODULE__, :coupling_section_offset_3d)
+    include("../geometry/section_radii_3d.jl")
+end
 
 function ring_velocities_2d(Linkage, qqd)
     ndof = Linkage.ndof
@@ -18,7 +24,7 @@ function ring_velocities_2d(Linkage, qqd)
     radial_points = collect(range(-one(T), one(T), length = n_r))
     soft_links = [i for i in 1:N if !(Linkage.linktype[i] == "r" || Linkage.linktype[i] == 'r')]
 
-    point_count = length(soft_links) * n_l * n_r
+    point_count = sum(i -> surface_point_count_2d(Linkage,i),soft_links;init=0)
     point_velocities = zeros(T, 2, point_count)
 
     g_ini = zeros(T, gdim * N, gdim)
@@ -42,7 +48,7 @@ function ring_velocities_2d(Linkage, qqd)
         link_type = Linkage.linktype[i]
         if !(link_type == "r" || link_type == 'r')
             radius = T(Linkage.r[i](ring_Xs[k]))
-            for radial_point in radial_points
+            for radial_point in station_samples_2d(Linkage,i,k,radial_points)
                 y_local = radius * radial_point
                 local_velocity = T[eta_body[2] - eta_body[1] * y_local, eta_body[3]]
                 global_velocity = R * local_velocity
@@ -141,8 +147,8 @@ function ring_velocities_3d(Linkage, qqd)
     T = promote_type(_numeric_type(qqd), _numeric_type(Linkage))
     q = T.(collect(@view qqd[1:ndof]))
     qd = T.(collect(@view qqd[ndof+1:2*ndof]))
-    ring_Xs = collect(range(zero(T), one(T), length = n_l))
-    theta = collect(range(zero(T), 2 * T(pi), length = n_r))
+    ring_Xs = coupling_station_coordinates_3d(Linkage,T)
+    has_end_caps_3d(Linkage) && throw(ArgumentError("Use the 3D kinematics cache for capped-body velocities"))
     soft_links = [i for i in 1:N if !(Linkage.linktype[i] == "r" || Linkage.linktype[i] == 'r')]
 
     point_count = length(soft_links) * n_l * n_r
@@ -168,10 +174,8 @@ function ring_velocities_3d(Linkage, qqd)
 
         link_type = Linkage.linktype[i]
         if !(link_type == "r" || link_type == 'r')
-            radius = T(Linkage.r[i](ring_Xs[k]))
-            for angle in theta
-                y_local = radius * cos(angle)
-                z_local = radius * sin(angle)
+            for j in 1:n_r
+                y_local,z_local = coupling_section_offset_3d(Linkage,i,ring_Xs[k],j,n_r)
                 local_velocity = T[
                     eta_body[4] + eta_body[2] * z_local - eta_body[3] * y_local,
                     eta_body[5] - eta_body[1] * z_local,
