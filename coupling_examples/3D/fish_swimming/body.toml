@@ -1,0 +1,39 @@
+# Free-swimming fish with elliptical sections of unit length. Units are density-normalized:
+# rho_f = rho_s = 1 and E = 1.5e6 / (1000/15) = 22500.
+name = "Spatial fish"
+schema_version = 1
+dimension = 3
+gravity = false
+# Decay is applied to the generalized velocities by the runner instead.
+material_damping = false
+surface_stations = 161
+# Denser stations resolve the round nose and the tail.
+station_spacing = "cosine"
+ring_points = 41
+motions = []
+design_variables = []
+
+[[links]]
+name = "Fish"
+parent = 0
+joint = "free"
+kind = "soft"
+length = 1.0
+# Polynomial degrees: twist, bend-y, bend-z, extension, shear-y, shear-z.
+orders = [2, 6, 6, 1, 1, 1]
+rest_strain = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+quadrature = 16
+
+[links.section]
+shape = "ellipse"
+# Semi-axes = a0, b0 times the outline: half width (y) and half height (z).
+profile = "fish_spatial"
+a0 = 1.0
+b0 = 1.0
+
+[links.material]
+density = 1.0
+youngs_modulus = 22500.0
+poisson_ratio = 0.5
+viscosity = 0.0
+

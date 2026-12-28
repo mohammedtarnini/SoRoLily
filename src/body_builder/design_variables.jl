@@ -8,7 +8,7 @@ Base.@kwdef struct DesignVariable
     upper::Float64
 end
 const SECTION_FIELDS = (:a0,:a1,:b0,:b1)
-const MATERIAL_FIELDS = (:youngs_modulus,:density,:poisson_ratio,:viscosity,:shear_factor)
+const MATERIAL_FIELDS = (:youngs_modulus,:density,:poisson_ratio,:viscosity,:shear_factor,:axial_factor)
 
 material_design_fields(link) = link.kind == :rigid ? (:density,) : MATERIAL_FIELDS
 

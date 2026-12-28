@@ -1,12 +1,14 @@
 """Homogeneous isotropic Kelvin–Voigt material; SI units (Pa, kg/m³, Pa s).
-shear_factor multiplies E/(2(1+ν)); defaults to one, not an inferred correction.
+shear_factor multiplies E/(2(1+ν)); axial_factor multiplies the stretching
+stiffness only. Both default to one, not an inferred correction.
 """
-Base.@kwdef struct Material{E,R,P,V,S}
+Base.@kwdef struct Material{E,R,P,V,S,A}
     youngs_modulus::E = 1e6
     density::R = 1000.0
     poisson_ratio::P = 0.45
     viscosity::V = 0.0
     shear_factor::S = 1.0
+    axial_factor::A = 1.0
 end
 shear_modulus(m::Material) = m.shear_factor*m.youngs_modulus/(2*(1+m.poisson_ratio))
 

@@ -1,0 +1,6 @@
+{
+    // Code Runner's "Run Code" button: use this project and two threads for Julia.
+    "code-runner.executorMap": {
+        "julia": "julia --project=\"$workspaceRoot\" --threads=2 $fullFileName"
+    }
+}

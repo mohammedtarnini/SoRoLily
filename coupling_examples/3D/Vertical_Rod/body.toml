@@ -1,0 +1,51 @@
+# Flexible rod hanging from a fixed clamp in a cross-flow. SI units.
+name = "Hanging rod"
+schema_version = 1
+dimension = 3
+gravity = true
+gravity_direction = "negative_z"
+# Gravity follows from the benchmark's Froude number; the runner sets it.
+material_damping = true
+surface_stations = 72
+ring_points = 15
+motions = []
+design_variables = []
+
+[[links]]
+name = "Rod"
+parent = 0
+joint = "fixed"
+kind = "soft"
+length = 0.3
+# Polynomial degrees: twist, bend-y, bend-z, extension, shear-y, shear-z.
+orders = [3, 3, 3, 1, 1, 1]
+rest_strain = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+quadrature = 5
+# The rod axis (local +x) points along world -z.
+attachment = [[0.0, 0.0, 1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+
+[links.section]
+shape = "circle"
+# Length / diameter = 11.
+a0 = 0.013636363636363636
+a1 = 0.013636363636363636
+
+[links.material]
+density = 1000.0
+youngs_modulus = 1264.2
+poisson_ratio = 0.01
+viscosity = 10000.0
+# The benchmark defines G = E / (1 + nu), twice the isotropic value.
+shear_factor = 2.0
+# Axial stiffness EA = 62500 EI / L^2.
+axial_factor = 32.28305785123967
+
+[links.base_cap]
+enabled = true
+rings = 7
+points = 15
+
+[links.tip_cap]
+enabled = true
+rings = 7
+points = 15

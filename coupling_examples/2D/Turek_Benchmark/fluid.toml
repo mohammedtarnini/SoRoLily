@@ -1,0 +1,26 @@
+# Turek-Hron channel with a rigid cylinder. The flexible plate is clamped to
+# the cylinder's downstream side. SI units.
+schema_version = 1
+name = "Turek channel"
+dims = [1024, 256]
+height = 0.41
+body_origin = [0.25, 0.20]
+density = 1000.0
+# Re = U d / nu = 100 with U = 1 m/s and d = 0.1 m.
+viscosity = 1e-3
+outlet = true
+# One grid velocity unit is the mean inlet speed.
+velocity_scale = 1.0
+
+[inflow]
+profile = "parabolic"
+speed = 1.0
+ramp_time = 2.0
+
+[[obstacles]]
+kind = "channel_walls"
+
+[[obstacles]]
+kind = "circle"
+center = [0.20, 0.20]
+radius = 0.05

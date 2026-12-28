@@ -1,0 +1,9 @@
+# Still water in a closed 1 m x 1 m x 0.8 m tank. The motor sits near the top.
+schema_version = 1
+name = "Still water"
+dims = [160, 160, 128]
+length = 1.0
+body_origin = [0.5, 0.5, 0.65]
+density = 1000.0
+viscosity = 1e-6
+cfl = 0.5
