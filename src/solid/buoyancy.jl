@@ -23,7 +23,7 @@ function _buoyancy_parameters(body, ::Type{T}) where {T}
                 throw(ArgumentError("density-scaled buoyancy requires a positive finite Rho for link $i"))
         end
     end
-    gravity = collect(T,body.G)
+    gravity = SVector{length(body.G),T}(body.G)
     all(isfinite,gravity) || throw(ArgumentError("G must be finite"))
     # An acceleration vector is encoded in the translational part of a twist.
     angular = body.twist_dim == 6 ? (1:3) : (1:1)

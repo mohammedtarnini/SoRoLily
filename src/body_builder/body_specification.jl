@@ -7,11 +7,15 @@ Base.@kwdef struct EndCapSpec
     points::Int = 20
 end
 
-"""One soft Cosserat link or straight rigid link. parent=0 attaches to the world;
+"""One soft Cosserat link or rigid link with a fixed reference shape.
+A `:frame` link is a massless mounting point of zero length without a surface;
+prescribing its free joint turns it into a load cell for everything it carries.
+parent=0 attaches to the world;
 otherwise to the parent tip. Rigid links use section geometry and density.
 orders use polynomial DEGREE (0 means one constant mode), -1 disables a strain.
 2D strain order: bend, extension, shear. 3D: twist, bend-y, bend-z, extension,
 shear-y, shear-z. attachment is a homogeneous pose relative to the parent tip.
+surface_stations and ring_points override the body's values for this link.
 """
 Base.@kwdef struct LinkSpec{L,S,M,R,A}
     name::String = "Link"
@@ -27,20 +31,29 @@ Base.@kwdef struct LinkSpec{L,S,M,R,A}
     quadrature::Int = 8
     base_cap::EndCapSpec = EndCapSpec()
     tip_cap::EndCapSpec = EndCapSpec()
+    surface_stations::Union{Nothing,Int} = nothing
+    ring_points::Union{Nothing,Int} = nothing
 end
 
-rest_strain_for(link, dimension) = link.kind == :soft ? link.rest_strain :
-    (dimension == 2 ? [0., 1., 0.] : [0., 0., 0., 1., 0., 0.])
-
-Base.@kwdef struct BodySpec
+Base.@kwdef struct BodySpec{G}
     name::String = "New body"
     dimension::Int = 2
     links::Vector{LinkSpec} = LinkSpec[LinkSpec()]
     surface_stations::Int = 40
     ring_points::Int = 20
+    station_spacing::Symbol = :uniform   # or :cosine, denser near both ends
     gravity::Bool = false
     gravity_direction::Union{Nothing,Symbol} = nothing
+    gravity_acceleration::G = 9.81
+    material_damping::Bool = true
 end
+# Accept any vector of links, whatever its element type.
+BodySpec(name, dimension, links, stations, ring, spacing, gravity, direction, acceleration::G, damping) where {G} =
+    BodySpec{G}(name, dimension, links, stations, ring, spacing, gravity, direction, acceleration, damping)
+
+# A link's own sampling counts, or the body's where it sets none.
+link_stations(s::BodySpec, l::LinkSpec) = something(l.surface_stations, s.surface_stations)
+link_ring_points(s::BodySpec, l::LinkSpec) = something(l.ring_points, s.ring_points)
 
 const GRAVITY_DIRECTIONS = [:negative_y, :positive_y, :negative_x, :positive_x, :negative_z, :positive_z]
 

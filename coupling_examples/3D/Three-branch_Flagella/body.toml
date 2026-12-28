@@ -1,0 +1,338 @@
+# Three-branch swimmer: a stepped canister, a motor shaft and three rigid hooks,
+# each carrying a tapered soft filament. SI units.
+#
+# Each link sets its own surface_stations (along) and ring_points (around), giving
+# points about 2.9 mm apart: within one fluid cell (4.17 mm in fluid.toml), also
+# diagonally. With a finer grid, raise them and the cap rings and points.
+# Part of the rear canister's tip disk lies inside the front canister.
+name = "Three-branch Flagella"
+schema_version = 1
+dimension = 3
+gravity = false
+gravity_direction = "negative_z"
+material_damping = true
+# For links without their own values.
+surface_stations = 22
+ring_points = 28
+design_variables = []
+
+# Coordinate 1 is the free travel along world +x. Coordinate 2 turns the motor
+# shaft at 60 rpm around its local x axis.
+[[motions]]
+coordinate = 2
+rate = 6.283185307179586
+
+[[links]]
+name = "Travel"
+parent = 0
+joint = "prismatic"
+kind = "frame"
+length = 0.0
+rest_strain = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+[links.section]
+shape = "circle"
+
+[links.material]
+
+[[links]]
+name = "Rear canister"
+parent = 1
+joint = "fixed"
+# The body extends towards world -x, so it swims towards +x.
+attachment = [[-1.0, 0.0, 0.0, 0.0], [0.0, -1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+kind = "rigid"
+length = 0.25
+orders = [-1, -1, -1, -1, -1, -1]
+rest_strain = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+quadrature = 8
+surface_stations = 86
+ring_points = 161
+
+[links.section]
+shape = "circle"
+a0 = 0.075
+a1 = 0.075
+
+[links.material]
+density = 1000.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 0.0
+
+[links.base_cap]
+enabled = true
+rings = 25
+points = 161
+
+[links.tip_cap]
+enabled = true
+rings = 25
+points = 161
+
+[[links]]
+name = "Front canister"
+parent = 2
+joint = "fixed"
+kind = "rigid"
+length = 0.15
+orders = [-1, -1, -1, -1, -1, -1]
+rest_strain = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+quadrature = 8
+surface_stations = 52
+ring_points = 87
+
+[links.section]
+shape = "circle"
+a0 = 0.04
+a1 = 0.04
+
+[links.material]
+density = 1000.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 0.0
+
+[links.base_cap]
+enabled = false
+rings = 2
+points = 17
+
+[links.tip_cap]
+enabled = true
+rings = 13
+points = 87
+
+[[links]]
+name = "Motor shaft"
+parent = 3
+joint = "revolute"
+kind = "rigid"
+length = 0.025
+orders = [-1, -1, -1, -1, -1, -1]
+rest_strain = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+quadrature = 8
+surface_stations = 10
+ring_points = 12
+
+[links.section]
+shape = "circle"
+a0 = 0.005
+a1 = 0.005
+
+[links.material]
+density = 7000.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 0.0
+
+[links.base_cap]
+enabled = true
+rings = 1
+points = 12
+
+[links.tip_cap]
+enabled = true
+rings = 1
+points = 12
+
+[[links]]
+name = "Hook 1"
+parent = 4
+joint = "fixed"
+kind = "rigid"
+length = 0.05
+orders = [-1, -1, -1, -1, -1, -1]
+rest_strain = [0.0, 14.7655, 0.0, 1.0, 0.0, 0.0]
+quadrature = 8
+surface_stations = 22
+ring_points = 28
+attachment = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+
+[links.section]
+shape = "circle"
+a0 = 0.0125
+a1 = 0.0125
+
+[links.material]
+density = 1000.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 0.0
+
+[links.base_cap]
+enabled = true
+rings = 4
+points = 28
+
+[links.tip_cap]
+enabled = true
+rings = 4
+points = 28
+
+[[links]]
+name = "Filament 1"
+parent = 5
+joint = "fixed"
+kind = "soft"
+length = 0.7
+orders = [4, 4, 4, -1, -1, -1]
+rest_strain = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+quadrature = 7
+surface_stations = 286
+ring_points = 28
+
+[links.section]
+shape = "circle"
+a0 = 0.0125
+a1 = 0.00565
+
+[links.material]
+density = 1120.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 10000.0
+
+[links.base_cap]
+enabled = true
+rings = 4
+points = 28
+
+[links.tip_cap]
+enabled = true
+rings = 1
+points = 28
+
+[[links]]
+name = "Hook 2"
+parent = 4
+joint = "fixed"
+kind = "rigid"
+length = 0.05
+orders = [-1, -1, -1, -1, -1, -1]
+rest_strain = [0.0, 14.7655, 0.0, 1.0, 0.0, 0.0]
+quadrature = 8
+surface_stations = 22
+ring_points = 28
+attachment = [[1.0, 0.0, 0.0, 0.0], [0.0, -0.5, -0.8660254037844386, 0.0], [0.0, 0.8660254037844386, -0.5, 0.0], [0.0, 0.0, 0.0, 1.0]]
+
+[links.section]
+shape = "circle"
+a0 = 0.0125
+a1 = 0.0125
+
+[links.material]
+density = 1000.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 0.0
+
+[links.base_cap]
+enabled = true
+rings = 4
+points = 28
+
+[links.tip_cap]
+enabled = true
+rings = 4
+points = 28
+
+[[links]]
+name = "Filament 2"
+parent = 7
+joint = "fixed"
+kind = "soft"
+length = 0.7
+orders = [4, 4, 4, -1, -1, -1]
+rest_strain = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+quadrature = 7
+surface_stations = 286
+ring_points = 28
+
+[links.section]
+shape = "circle"
+a0 = 0.0125
+a1 = 0.00565
+
+[links.material]
+density = 1120.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 10000.0
+
+[links.base_cap]
+enabled = true
+rings = 4
+points = 28
+
+[links.tip_cap]
+enabled = true
+rings = 1
+points = 28
+
+[[links]]
+name = "Hook 3"
+parent = 4
+joint = "fixed"
+kind = "rigid"
+length = 0.05
+orders = [-1, -1, -1, -1, -1, -1]
+rest_strain = [0.0, 14.7655, 0.0, 1.0, 0.0, 0.0]
+quadrature = 8
+surface_stations = 22
+ring_points = 28
+attachment = [[1.0, 0.0, 0.0, 0.0], [0.0, -0.5, 0.8660254037844386, 0.0], [0.0, -0.8660254037844386, -0.5, 0.0], [0.0, 0.0, 0.0, 1.0]]
+
+[links.section]
+shape = "circle"
+a0 = 0.0125
+a1 = 0.0125
+
+[links.material]
+density = 1000.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 0.0
+
+[links.base_cap]
+enabled = true
+rings = 4
+points = 28
+
+[links.tip_cap]
+enabled = true
+rings = 4
+points = 28
+
+[[links]]
+name = "Filament 3"
+parent = 9
+joint = "fixed"
+kind = "soft"
+length = 0.7
+orders = [4, 4, 4, -1, -1, -1]
+rest_strain = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+quadrature = 7
+surface_stations = 286
+ring_points = 28
+
+[links.section]
+shape = "circle"
+a0 = 0.0125
+a1 = 0.00565
+
+[links.material]
+density = 1120.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 10000.0
+
+[links.base_cap]
+enabled = true
+rings = 4
+points = 28
+
+[links.tip_cap]
+enabled = true
+rings = 1
+points = 28

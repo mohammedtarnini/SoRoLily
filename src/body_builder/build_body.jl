@@ -1,132 +1,124 @@
-"""Shared body construction. Include this entry point, then `using .BodyBuilder`.
-GUI dependencies are loaded only by open_body_editor().
-"""
-module BodyBuilder
-using LinearAlgebra, StaticArrays, TOML
-include("../../util.jl")
-include("../math/GaussQuadrature.jl")
-include("../math/ComputePhi.jl")
-include("../solid/MEG.jl")
-include("../geometry/section_radii_3d.jl")
-include("../geometry/surface_sampling_2d.jl")
-include("../geometry/extract_points_2d.jl")
-include("../geometry/extract_points_3d.jl")
-include("cross_sections.jl")
-include("material_models.jl")
-include("body_specification.jl")
-include("actuation_specification.jl")
-include("validate_body.jl")
-include("design_variables.jl")
-include("body_io.jl")
-
-export CrossSection, Material, EndCapSpec, LinkSpec, JointSpec, BodySpec, assemble_body, CoordinateMotion, DesignVariable,
-    default_body, default_link, replace_fields, validate_body, build_model,
-    save_body, load_body, with_parameters, design_value, validate_design,
-    preview_geometry, open_body_editor, section_properties, shear_modulus
-
-function joint_basis(joint,d,T)
-    n=d==2 ? 3 : 6
-    joint==:free && return Matrix{T}(I,n,n)
-    joint==:fixed && return zeros(T,n,0)
-    p=zeros(T,n,1)
-    # Revolute about z in 2D, local x in 3D; prismatic along local x.
-    p[joint==:revolute ? 1 : (d==2 ? 2 : 4),1]=one(T)
-    return p
+function joint_basis(joint, d, T)
+    n = d == 2 ? 3 : 6
+    joint == :free && return Matrix{T}(I, n, n)
+    joint == :fixed && return zeros(T, n, 0)
+    basis = zeros(T, n, 1)
+    # Revolute about z in 2D and local x in 3D; prismatic along local x.
+    basis[joint == :revolute ? 1 : (d == 2 ? 2 : 4), 1] = one(T)
+    return basis
 end
 
-"""Build the linkage interface consumed by dynamicsSolver and marker geometry.
-All derived matrices are rebuilt from current continuous parameters, retaining
-active parameter types. Quadrature uses the existing Float64 rule. This is forward-AD support for construction,
-not a claim of a differentiable coupled trajectory or reverse-mode support.
-3D rectangular surfaces use corner-preserving perimeter sampling shared with
-the fluid-coupling geometry routines.
+const GRAVITY_AXES = Dict(:negative_x => (1, -1), :positive_x => (1, 1), :negative_y => (2, -1),
+    :positive_y => (2, 1), :negative_z => (3, -1), :positive_z => (3, 1))
+
+"""Gravitational acceleration as a twist: angular part first, then x, y(, z)."""
+function gravity_twist(s::BodySpec, T)
+    d = s.dimension
+    axis, direction = GRAVITY_AXES[gravity_direction(s)]
+    twist = zeros(T, d == 2 ? 3 : 6)
+    twist[length(twist)-d+axis] = direction * s.gravity_acceleration
+    return twist
+end
+
+"""Quadrature, section matrices and strain bases of one link."""
+function link_tables(link::LinkSpec, material, d, T)
+    n, modes = d == 2 ? 3 : 6, soft_modes(link)
+    if link.kind == :frame
+        none = zeros(T, 0, 0)
+        return (; x=Float64[], w=T[], ms=none, es=none, gs=none, p=none, z1=none, z2=none, z=none, xi=none, h=X -> zeros(n, 0))
+    end
+    x, w, _ = GaussQuadrature(link.quadrature)
+    ms, es, gs = MEG(section_input(link.section, material), 1, x, d)
+    # Stretching is the first linear strain component.
+    stretch = d == 2 ? 2 : 4
+    for k in eachindex(x)
+        es[n*(k-1)+stretch, stretch] *= material.axial_factor
+    end
+    p, z1, z2, z, xi, h = precompute_soft_link_phis(modes.active, modes.degree, X -> T.(link.rest_strain), x, link.length)
+    return (; x, w=link.length * w, ms, es, gs, p, z1, z2, z, xi, h)
+end
+
+"""Active strain components and their polynomial degrees; none unless soft."""
+function soft_modes(link::LinkSpec)
+    orders = link.kind == :soft ? link.orders : fill(-1, length(link.rest_strain))
+    return (; active=Int.(orders .>= 0), degree=max.(orders, 0), count=sum(max.(orders .+ 1, 0)))
+end
+
+function specification_scalar_type(s::BodySpec)
+    link_type(l) = numeric_type((l.length, l.section.a0, l.section.a1, l.section.b0, l.section.b1,
+        (getfield(l.material, k) for k in fieldnames(typeof(l.material)) if l.kind == :soft || k == :density)...,
+        l.rest_strain, l.attachment === nothing ? 0.0 : l.attachment))
+    return promote_type(Float64, typeof(s.gravity_acceleration), map(link_type, s.links)...)
+end
+
 """
-function build_model(s::BodySpec;motions=CoordinateMotion[],check=true)
+    build_model(spec::BodySpec; motions=CoordinateMotion[], check=true)
+
+Assemble the linkage used by the solid and coupling solvers. Continuous
+parameters may be dual numbers; every derived matrix is rebuilt from them.
+
+Rigid links reuse the distributed-inertia path of soft links with no strain
+modes. Frame links are massless and carry no surface.
+"""
+function build_model(s::BodySpec; motions=CoordinateMotion[], check=true)
     check && validate_body(s)
-    N=length(s.links); d=s.dimension; n=d==2 ? 3 : 6; gdim=d+1
-    materials=map(l -> l.kind == :rigid ? Material(density=l.material.density) : l.material, s.links)
-    types=map(s.links,materials) do l, material
-        promote_type(typeof(l.length),typeof(l.section.a0),typeof(l.section.a1),
-            typeof(l.section.b0),typeof(l.section.b1),
-            (typeof(getfield(material,k)) for k in fieldnames(typeof(material)))...,
-            eltype(rest_strain_for(l,d)),l.attachment===nothing ? Float64 : eltype(l.attachment))
-    end
-    T=promote_type(Float64,types...)
-    joints=Tuple(joint_basis(l.joint,d,T) for l in s.links)
-    flags=Tuple(l.kind == :rigid ? zeros(Int,n) : Int.(l.orders.>=0) for l in s.links)
-    orders=Tuple(l.kind == :rigid ? zeros(Int,n) : max.(l.orders,0) for l in s.links)
-    soft=Tuple(sum(flags[i].*(orders[i].+1)) for i in 1:N)
-    jd=UnitRange{Int}[]; sd=UnitRange{Int}[]; start=1
+    N, d, T = length(s.links), s.dimension, specification_scalar_type(s)
+    n, gdim = d == 2 ? 3 : 6, d + 1
+    per_link(f) = Tuple(f(link) for link in s.links)
+    materials = per_link(l -> l.kind == :soft ? l.material : Material(density=l.material.density))
+    joints = per_link(l -> joint_basis(l.joint, d, T))
+    modes = per_link(soft_modes)
+
+    # Generalized coordinates: each link's joint, followed by its strain modes.
+    joint_dofs, soft_dofs, ndof = UnitRange{Int}[], UnitRange{Int}[], 0
     for i in 1:N
-        k=size(joints[i],2);push!(jd,start:start+k-1);start+=k
-        push!(sd,start:start+soft[i]-1);start+=soft[i]
+        push!(joint_dofs, ndof+1:ndof+size(joints[i], 2)); ndof += size(joints[i], 2)
+        push!(soft_dofs, ndof+1:ndof+modes[i].count); ndof += modes[i].count
     end
-    ndof=start-1
-    check && validate_motions(motions,ndof)
-    poses=Tuple(l.attachment===nothing ? Matrix{T}(I,gdim,gdim) : T.(l.attachment) for l in s.links)
-    identities=ntuple(_->Matrix{T}(I,gdim,gdim),N)
-    rest=Tuple(T.(rest_strain_for(l,d)) for l in s.links)
-    pieces=map(enumerate(s.links)) do (i,l)
-        # Three Gauss points integrate inertia for straight links with linear taper.
-        x,w,nip=GaussQuadrature(l.kind == :rigid ? 3 : l.quadrature)
-        w=l.length*w
-        ms,es,gs=MEG(section_input(l.section,materials[i]),i,x,d)
-        p,z1,z2,z,xi,h=precompute_soft_link_phis(flags[i],orders[i],X->rest[i],x,l.length)
-        (;x,w,nip,ms,es,gs,p,z1,z2,z,xi,h)
-    end
-    K=zeros(T,ndof,ndof);D=zeros(T,ndof,ndof)
-    for i in 1:N, k in 1:pieces[i].nip
-        a=pieces[i];rows=(k-1)*n+1:k*n; p=a.p[rows,:]; ids=sd[i]
-        K[ids,ids] .+= a.w[k]*(p'*a.es[rows,:]*p)
-        D[ids,ids] .+= a.w[k]*(p'*a.gs[rows,:]*p)
-    end
-    nk=length(motions);known=[m.coordinate for m in motions]; unknown=setdiff(1:ndof,known)
-    B=zeros(T,ndof,nk)
-    for (j,k) in enumerate(known); B[k,j]=one(T); end
-    adj=map(g->Adjoint_lie(ginv_lie(g)),poses)
-    radii=Tuple(X->section_radii(l.section,X) for l in s.links)
-    gravity_index = findfirst(==(gravity_direction(s)), GRAVITY_DIRECTIONS)
-    gravity_axis = (2, 2, 1, 1, 3, 3)[gravity_index]
-    G = zeros(T,n)
-    G[n-d+gravity_axis] = isodd(gravity_index) ? -9.81 : 9.81
-    return (numeric_type=Val(T), specification=s, L=sum(l.length for l in s.links), N,
-        Degree=d,gdim,twist_dim=n,ld=Tuple(l.length for l in s.links),
-        r=Tuple(X->first(section_radii(l.section,X)) for l in s.links),cross_section_radii=radii,
-        CS=Tuple(l.section.shape for l in s.links),
-        fsi_surface_supported=true,
-        np=0,nj=sum(p.nip for p in pieces),nsig=N+sum(p.nip for p in pieces),
-        nip=Tuple(p.nip for p in pieces),npie=ntuple(_->2,N),
-        gi=identities,gf=identities,g_ini=poses,Ad_gi_inv=map(Adjoint_lie,identities),
-        Ad_gf_inv=map(Adjoint_lie,identities),Ad_g_ini_inv=adj,
-        # Use the distributed-inertia path with zero strain modes for rigid links.
-        link_kinds=Tuple(l.kind for l in s.links),
-        linktype=ntuple(_->'s',N),jointtype=Tuple(Dict(:fixed=>'N',:free=>'F',:revolute=>'R',:prismatic=>'P')[l.joint] for l in s.links),
-        iLpre=Tuple(l.parent for l in s.links),LinkIndex=Tuple(1:N),
-        Phi_joint=joints,xi_star_joint=ntuple(_->zeros(T,n),N),Phi_dof=flags,Phi_odr=orders,
-        ndof,dof=soft,joint_dofs=Tuple(jd),soft_dofs=Tuple(sd),
-        Xs=Tuple(p.x for p in pieces),Ws=Tuple(p.w for p in pieces),Phi=Tuple(p.p for p in pieces),
-        Phi_Z1=Tuple(p.z1 for p in pieces),Phi_Z2=Tuple(p.z2 for p in pieces),Phi_Z=Tuple(p.z for p in pieces),
-        Phi_h=Tuple(p.h for p in pieces),xi_star=Tuple(p.xi for p in pieces),xi_star_fn=rest,
-        Ms=Tuple(p.ms for p in pieces),Es=Tuple(p.es for p in pieces),Gs=Tuple(p.gs for p in pieces),K,D,
-        n_r=d==2 ? 2 : s.ring_points,n_l=s.surface_stations,
-        coupling_boundary_closed=Tuple(d==2 && l.base_cap.enabled && l.tip_cap.enabled for l in s.links),
-        end_caps_2d=d==2 ? Tuple((l.base_cap,l.tip_cap) for l in s.links) : (),
-        end_caps_3d=d==3 ? Tuple((l.base_cap,l.tip_cap) for l in s.links) : (),
-        nact=nk,Bj1=B,N_jact=0,n_jact=nk,i_jact=Int[],i_jactq=known,
-        ActuationPrecompute=(index_q_u=unknown,index_q_k=known,index_u_u=collect(1:nk),index_u_k=Int[],n_k=nk,i_sig_act=Int[]),
-        dynamicAction=t->coordinate_action(motions,t),
-        G,Gravity=s.gravity,
-        Z_order=4,nCLj=0,UnderWater=false,OneBasis=false,Damped=true,Actuated=nk>0,
-        CAI=false,CEF=false,CA=false,LocalWrench=Bool[])
-end
+    check && validate_motions(motions, ndof)
 
-include("body_preview.jl")
-include("body_editor.jl")
-end # module
+    tables = Tuple(link_tables(s.links[i], materials[i], d, T) for i in 1:N)
+    column(name) = Tuple(getproperty(t, name) for t in tables)
+    Phi, Ws, Es, Gs = column(:p), column(:w), column(:es), column(:gs)
+    stiffness(C) = T.(integrate_strain_matrix(ndof, Phi, C, Ws, soft_dofs))
 
-if abspath(PROGRAM_FILE) == @__FILE__
-    using .BodyBuilder
-    editor = open_body_editor(;show_window=false)
-    screen = Base.invokelatest(display, editor.figure)
-    Base.invokelatest(wait, screen)
+    poses = per_link(l -> l.attachment === nothing ? Matrix{T}(I, gdim, gdim) : Matrix{T}(l.attachment))
+    identities = ntuple(_ -> Matrix{T}(I, gdim, gdim), N)
+    known = [m.coordinate for m in motions]
+    basis = zeros(T, ndof, length(motions))
+    foreach(((k, dof),) -> basis[dof, k] = one(T), enumerate(known))
+    nip = length.(column(:x))
+    spacing(X) = s.station_spacing == :cosine ? (1 .- cospi.(X)) ./ 2 : X
+    caps = per_link(l -> (l.base_cap, l.tip_cap))
+    joint_codes = Dict(:fixed => 'N', :free => 'F', :revolute => 'R', :prismatic => 'P')
+
+    return (;
+        # Topology and geometry
+        numeric_type=Val(T), specification=s, N, Degree=d, gdim, twist_dim=n,
+        L=sum(l.length for l in s.links), ld=per_link(l -> l.length),
+        link_kinds=per_link(l -> l.kind), linktype=per_link(l -> l.kind == :frame ? 'r' : 's'),
+        jointtype=per_link(l -> joint_codes[l.joint]), iLpre=per_link(l -> l.parent), LinkIndex=Tuple(1:N),
+        g_ini=poses, gi=identities, gf=identities,
+        CS=per_link(l -> l.section.shape), r=per_link(l -> (X -> first(section_radii(l.section, X)))),
+        cross_section_radii=per_link(l -> (X -> section_radii(l.section, X))),
+        # Generalized coordinates and strain bases
+        ndof, dof=map(m -> m.count, modes), joint_dofs=Tuple(joint_dofs), soft_dofs=Tuple(soft_dofs),
+        Phi_joint=joints, xi_star_joint=ntuple(_ -> zeros(T, n), N),
+        Phi_dof=map(m -> m.active, modes), Phi_odr=map(m -> m.degree, modes), Z_order=4,
+        nip, npie=ntuple(_ -> 2, N), nj=sum(nip), nsig=N + sum(nip), np=0, LocalWrench=Bool[],
+        Xs=column(:x), Ws, Phi, Phi_Z1=column(:z1), Phi_Z2=column(:z2), Phi_Z=column(:z), Phi_h=column(:h),
+        xi_star=column(:xi), xi_star_fn=per_link(l -> T.(l.rest_strain)),
+        # Section matrices, loads and options
+        Ms=column(:ms), Es, Gs, K=stiffness(Es), D=stiffness(Gs),
+        G=gravity_twist(s, T), Gravity=s.gravity, Damped=s.material_damping,
+        nCLj=0, UnderWater=false, OneBasis=false, CAI=false, CEF=false, CA=false,
+        # Surface sampling
+        n_l=per_link(l -> link_stations(s, l)), n_r=d == 2 ? 2 : per_link(l -> link_ring_points(s, l)),
+        coupling_coordinates=per_link(l -> spacing(collect(range(0.0, 1.0; length=link_stations(s, l))))),
+        end_caps_2d=d == 2 ? caps : (), end_caps_3d=d == 3 ? caps : (),
+        # Prescribed coordinates
+        Actuated=!isempty(motions), nact=length(motions), n_jact=length(motions), Bj1=basis, i_jactq=known,
+        ActuationPrecompute=(index_q_u=setdiff(1:ndof, known), index_q_k=known,
+            index_u_u=collect(eachindex(known)), index_u_k=Int[], n_k=length(known), i_sig_act=Int[]),
+        dynamicAction=t -> coordinate_action(motions, t))
 end

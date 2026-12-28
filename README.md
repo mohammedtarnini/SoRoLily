@@ -7,14 +7,13 @@
 **Soft-body dynamics and fluid–structure interaction in Julia.**
 
 SoRoLily couples Geometric Variable Strain (GVS) models of deformable bodies
-with the WaterLily flow solver. It includes 2D and 3D examples of flexible
+with the WaterLily flow solver, on the CPU or an NVIDIA GPU. It includes 2D and 3D examples of flexible
 structures, rotating flagella, and actuated swimming bodies.
 
 The solid model reconstructs body geometry from strain coordinates. The
 two-way coupling interpolates fluid velocity onto body markers and spreads
 the reaction forces back to the fluid grid using Peskin-based transfer schemes.
-Cases control their own geometry, actuation, material properties, and solver
-settings.
+Coupled simulations are differentiable in forward mode.
 
 ## Examples
 
@@ -44,7 +43,7 @@ Prescribed motor rotation with a deformable filament.
 
 ## Setup
 
-Use **Julia 1.11** to match the checked-in project environment. From a terminal:
+Use **Julia 1.11**. From a terminal:
 
 ```sh
 git clone https://github.com/mohammedtarnini/SoRoLily.git
@@ -52,49 +51,112 @@ cd SoRoLily
 julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ```
 
-`Project.toml` declares the dependencies and `Manifest.toml` records their
-resolved versions. Initial installation and compilation can take time.
-
-The main cases enable CUDA by default, so their default configuration requires
-a CUDA-capable NVIDIA GPU. The flagella, rod, and fish runners also expose a CPU
-option. Live visualization and animation rendering use GLMakie and require an
-OpenGL-capable environment.
+The first start compiles the package and takes a few minutes; later starts are
+quick. The cases run on a CUDA-capable GPU by default. Pass `mem=Array` for the
+CPU. Live views, videos and plots need an OpenGL-capable display.
 
 ## Run a case
 
-Run commands from the repository root with the project environment active:
-
 ```sh
-julia --project=. --threads=2 cases/3D/Flagella/run.jl
+julia --project=. --threads=2 coupling_examples/2D/Turek_Benchmark/run.jl
 ```
 
-| Case | Entry point |
+| Case | Folder |
 | --- | --- |
-| 2D cylinder and flexible plate | [cases/2D/Turek_Benchmark/run.jl](cases/2D/Turek_Benchmark/run.jl) |
-| 2D fish swimming | [cases/2D/fish_swimming/run.jl](cases/2D/fish_swimming/run.jl) |
-| 3D rotating flagellum | [cases/3D/Flagella/run.jl](cases/3D/Flagella/run.jl) |
-| 3D flexible rod in flow | [cases/3D/Vertical_Rod/run.jl](cases/3D/Vertical_Rod/run.jl) |
-| 3D fish swimming | [cases/3D/fish_swimming/run.jl](cases/3D/fish_swimming/run.jl) |
+| Cylinder and flexible plate | [coupling_examples/2D/Turek_Benchmark](coupling_examples/2D/Turek_Benchmark) |
+| Swimming fish, 2D | [coupling_examples/2D/fish_swimming](coupling_examples/2D/fish_swimming) |
+| Rotating flagellum | [coupling_examples/3D/Flagella](coupling_examples/3D/Flagella) |
+| Hanging rod in a cross-flow | [coupling_examples/3D/Vertical_Rod](coupling_examples/3D/Vertical_Rod) |
+| Swimming fish, 3D | [coupling_examples/3D/fish_swimming](coupling_examples/3D/fish_swimming) |
+| Three-branch swimmer | [coupling_examples/3D/Three-branch_Flagella](coupling_examples/3D/Three-branch_Flagella) |
 
-Replace the script path in the command to select another case. Use a fresh
-Julia process for each case,.
+Each run writes to its own folder, `outputs/<case>/<date-time>/`. To change
+settings, include the script and call its function:
 
-Set `parallel_solving=true` to advance the solid and fluid solvers concurrently,
-or `false` to run them sequentially. Concurrent stepping requires two Julia
-threads (`--threads=2`). All main two-way runners accept this option.
+```julia
+include("coupling_examples/2D/Turek_Benchmark/run.jl")
+turek_benchmark(tf=5.0, dims=(512, 128), live=false)
+```
 
-## Body builder (development)
+## Build a case
 
-See [the body builder guide](src/body_builder/README.md) for supported geometry,
-materials, coordinate actuation, save/load and design-variable configuration.
-The shared builder is also callable without the GUI. Existing cases retain
-their current body definitions while migration is validated.
+A case has three parts: the body, the fluid and a short script.
 
-## Results and output
+- `body.toml` describes links, joints, materials and prescribed motions. Edit it
+  by hand or in the graphical editor:
+  `julia --project=. tools/body_editor.jl coupling_examples/2D/Turek_Benchmark/body.toml`
+- `fluid.toml` describes the domain, grid, inflow and rigid obstacles, in SI units.
+- `run.jl` connects them and chooses the outputs:
 
-Depending on the case and enabled options, runs can write displacement plots,
-CSV or XLSX data, MP4 animations, state histories, and flow archives. The
-default output directory is the case folder.
+```julia
+using SoRoLily, CUDA
+
+data = load_body("body.toml")
+body = build_model(data.specification; data.motions)
+fluid = load_fluid("fluid.toml")
+simulation = CoupledSimulation(body, fluid; alpha=1e6, beta=2000.0, mem=CuArray)
+
+folder = output_folder("My_Case")
+tip = TimeSeries(["x_m", "y_m"], tip_position; every=0.001, file=joinpath(folder, "tip.csv"))
+run!(simulation; tf=10.0, dt=1e-4, outputs=[tip, Progress(), LiveView(), Video(joinpath(folder, "flow.mp4"))])
+plot_series(joinpath(folder, "tip.png"), tip; ylabel="Tip position (m)")
+```
+
+`alpha` and `beta` are the traction gains on the integrated and current velocity
+slip at the surface. Watch the reported maximum slip: it should stay small
+compared with the flow speed.
+
+| Output | Purpose |
+| --- | --- |
+| `TimeSeries(columns, measure; every, file)` | Record any function of the simulation, optionally to CSV |
+| `Progress(; every, message)` | Print progress and the remaining time |
+| `LiveView(; field, history, ...)` | Window with the flow, the body and a live curve |
+| `Video(file; every, ...)` | The same view as an MP4 |
+| `FlowSnapshots(folder; at, final)` | Velocity, vorticity, surface and state as CSV |
+| `FlowArchive(folder; every)` | Full-resolution binary fields for offline analysis |
+
+Useful measurements are `tip_position`, `fluid_force`, `max_slip`,
+`actuator_loads` and `solid_state`.
+
+## Differentiate a simulation
+
+Any continuous parameter can carry a ForwardDiff derivative. Build the body or
+fluid from it inside the objective.
+
+## Code layout
+
+| Folder | Contents |
+| --- | --- |
+| `src/math` | SE(2) and SE(3) operators, quadrature, strain bases |
+| `src/body_builder` | Body specification, TOML files, editor |
+| `src/solid` | Solid dynamics and their derivatives |
+| `src/geometry` | Surface markers, their connectivity and areas |
+| `src/fluid` | Fluid specification and WaterLily setup |
+| `src/coupling` | Marker transfer and the coupled solver |
+| `src/output` | Recording, plots, views and archives |
+| `coupling_examples` | Forward simulations, one folder per case |
+| `test` | `julia --project=. test/runtests.jl`, or name files: `... solid cases` |
+
+## Citation
+
+If you use SoRoLily in your research, please cite our
+[preprint](https://arxiv.org/abs/2612.14937):
+
+> M. Tarnini, M. K. Mishra, T. Cook, F. Giorgio-Serchi, I. Afgan, and F. Renda,
+> "SoRoLily: Coupling Strain-based Models with Unsteady Flow for Soft Robot
+> Simulation," arXiv:2612.14937, 2026.
+
+```bibtex
+@misc{tarnini2026sorolily,
+  title         = {{SoRoLily}: Coupling Strain-based Models with Unsteady Flow for Soft Robot Simulation},
+  author        = {Tarnini, Mohammed and Mishra, Mrunal Kanti and Cook, Tobias and Giorgio-Serchi, Francesco and Afgan, Imran and Renda, Federico},
+  year          = {2026},
+  eprint        = {2612.14937},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.RO},
+  url           = {https://arxiv.org/abs/2612.14937}
+}
+```
 
 ## License
 

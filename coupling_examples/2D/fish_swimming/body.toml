@@ -1,0 +1,47 @@
+# Free-swimming planar fish of unit length. Units are density-normalized:
+# rho_f = rho_s = 1 and E = 1.5e6 / (1000/15) = 22500.
+name = "Planar fish"
+schema_version = 1
+dimension = 2
+gravity = false
+# Decay is applied to the generalized velocities by the runner instead.
+material_damping = false
+surface_stations = 769
+ring_points = 20
+motions = []
+design_variables = []
+
+[[links]]
+name = "Fish"
+parent = 0
+joint = "free"
+kind = "soft"
+length = 1.0
+# Polynomial degrees for curvature, extension and shear.
+orders = [6, 1, 1]
+rest_strain = [0.0, 1.0, 0.0]
+quadrature = 16
+
+[links.section]
+shape = "rectangle"
+# In-plane width = a0 times the fish outline; b0 is the unit depth.
+profile = "fish_planar"
+a0 = 1.0
+b0 = 1.0
+
+[links.material]
+density = 1.0
+youngs_modulus = 22500.0
+poisson_ratio = 0.5
+viscosity = 10000.0
+# 27/28
+shear_factor = 0.9642857142857143
+
+# The two sides meet at the head and tail, which closes the outline.
+[links.base_cap]
+enabled = true
+points = 2
+
+[links.tip_cap]
+enabled = true
+points = 2

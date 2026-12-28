@@ -1,0 +1,90 @@
+# Motor-driven flagellum: a fixed mount, a rigid curved hook and a tapered soft
+# filament. SI units.
+name = "Flagellum"
+schema_version = 1
+dimension = 3
+gravity = false
+gravity_direction = "negative_z"
+material_damping = true
+surface_stations = 60
+ring_points = 20
+design_variables = []
+
+# Coordinates 1-6 hold the mount in place, so their efforts are the mount's
+# reaction: moments first, then forces. Coordinate 7 turns the motor at 60 rpm.
+[[motions]]
+coordinate = 1
+
+[[motions]]
+coordinate = 2
+
+[[motions]]
+coordinate = 3
+
+[[motions]]
+coordinate = 4
+
+[[motions]]
+coordinate = 5
+
+[[motions]]
+coordinate = 6
+
+[[motions]]
+coordinate = 7
+rate = -6.283185307179586
+
+[[links]]
+name = "Mount"
+parent = 0
+joint = "free"
+kind = "frame"
+length = 0.0
+rest_strain = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+[links.section]
+shape = "circle"
+
+[links.material]
+
+[[links]]
+name = "Hook"
+parent = 1
+joint = "revolute"
+kind = "rigid"
+length = 0.05
+# Constant curvature of 14.7655 1/m about local y.
+rest_strain = [0.0, 14.7655, 0.0, 1.0, 0.0, 0.0]
+quadrature = 5
+# The motor axis (local +x) points along world -z.
+attachment = [[0.0, 0.0, 1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+
+[links.section]
+shape = "circle"
+a0 = 0.0125
+a1 = 0.0125
+
+[links.material]
+density = 1121.0
+
+[[links]]
+name = "Filament"
+parent = 2
+joint = "fixed"
+kind = "soft"
+length = 0.3
+# Polynomial degrees: twist, bend-y, bend-z, extension, shear-y, shear-z.
+orders = [3, 3, 3, 1, 1, 1]
+rest_strain = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+quadrature = 5
+
+[links.section]
+shape = "circle"
+a0 = 0.0125
+a1 = 0.001
+
+[links.material]
+density = 1121.0
+youngs_modulus = 661900.0
+poisson_ratio = 0.5
+viscosity = 10000.0

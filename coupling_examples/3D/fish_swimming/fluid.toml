@@ -1,0 +1,9 @@
+# Still water in a closed 4 L x 2 L x 0.5 L box.
+schema_version = 1
+name = "Still water"
+dims = [640, 320, 80]
+length = 4.0
+body_origin = [2.9, 1.0, 0.25]
+density = 1.0
+viscosity = 1.4e-4
+cfl = 0.1

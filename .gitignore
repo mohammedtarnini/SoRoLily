@@ -1,5 +1,4 @@
-.venv-flow/
-__pycache__/
-diagnostics/
+hpc_examples/
+optimizing_examples/
 outputs/
-analysis/
+hpc_examples/

@@ -1,0 +1,8 @@
+# Uniform cross-flow. Density, viscosity and inflow speed follow from the
+# Reynolds number and the benchmark's dimensionless groups; the runner sets them.
+schema_version = 1
+name = "Cross-flow"
+dims = [128, 32, 128]
+length = 0.54
+body_origin = [0.108, 0.0675, 0.405]
+outlet = true

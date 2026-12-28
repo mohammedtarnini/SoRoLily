@@ -1,0 +1,11 @@
+# Still water in a closed 7 L long box. The head starts near the downstream
+# end, leaving room to swim towards -x.
+schema_version = 1
+name = "Still water"
+dims = [3072, 624]
+length = 7.0
+body_origin = [5.45, 0.7109375]
+density = 1.0
+viscosity = 1.4e-4
+# One grid velocity unit is one body length per period.
+velocity_scale = 1.0

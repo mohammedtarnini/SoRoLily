@@ -1,0 +1,50 @@
+# Clamped flexible plate for the 2D Turek benchmark. All dimensions are SI.
+name = "Turek Benchmark"
+schema_version = 1
+dimension = 2
+gravity = false
+gravity_direction = "negative_y"
+material_damping = false
+surface_stations = 1000
+# Planar models always use two lateral markers per station.
+ring_points = 20
+motions = []
+design_variables = []
+
+[[links]]
+name = "Flexible plate"
+parent = 0
+joint = "fixed"
+kind = "soft"
+length = 0.35
+# Polynomial degrees for curvature, extension, and shear (nine coordinates).
+orders = [4, 1, 1]
+rest_strain = [0.0, 1.0, 0.0]
+quadrature = 5
+
+[links.section]
+shape = "rectangle"
+# In-plane thickness and unit out-of-plane depth.
+a0 = 0.02
+a1 = 0.02
+b0 = 1.0
+b1 = 1.0
+
+[links.material]
+density = 10000.0
+youngs_modulus = 1400000.0
+poisson_ratio = 0.4
+# Retained while material damping is disabled above.
+viscosity = 10000.0
+shear_factor = 1.0
+
+# Open coupling boundary: only the two lateral sides carry markers.
+[links.base_cap]
+enabled = false
+rings = 2
+points = 2
+
+[links.tip_cap]
+enabled = false
+rings = 2
+points = 2

@@ -1,0 +1,10 @@
+# Still water in a closed 3 m x 1.4 m x 1.4 m tank. World x = 0, the swimmer's
+# initial front, is in the middle.
+schema_version = 1
+name = "Still water"
+dims = [720, 336, 336]
+length = 3.0
+body_origin = [1.5, 0.7, 0.7]
+density = 1000.0
+viscosity = 1e-6
+cfl = 0.5
